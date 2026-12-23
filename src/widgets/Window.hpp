@@ -67,6 +67,11 @@ private:
     SvgButton *streamerModeTitlebarIcon_ = nullptr;
     void updateStreamerModeIcon();
 
+    /// Toggles the "Always on top" setting.
+    /// Only exists on the main window if it has a custom frame.
+    SvgButton *pinButton_ = nullptr;
+    void updatePinButton();
+
     std::optional<size_t> popupID_;
 
     friend class Notebook;

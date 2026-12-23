@@ -764,7 +764,17 @@ void SplitInput::addSendTargetActions(QMenu *menu, bool disableUnavailable)
         name.replace(u"&"_s, u"&&"_s);  // '&' would be used as a mnemonic
         if (!canSend)
         {
-            name += u" (can't send)";
+            // Channels without a reason of their own only have the generic
+            // one, which is too long for a menu.
+            const auto reason = child.channel->sendUnavailableReason();
+            if (reason == child.channel->Channel::sendUnavailableReason())
+            {
+                name += u" (can't send)";
+            }
+            else
+            {
+                name += u" (" % reason % u')';
+            }
         }
 
         auto *action = addTarget(name, i);

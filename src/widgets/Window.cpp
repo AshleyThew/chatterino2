@@ -248,6 +248,24 @@ void Window::addCustomTitlebarButtons()
         });
     settings->setPadding({3, 3});
 
+    // always on top
+    this->pinButton_ = this->addTitleBarButton<SvgButton>(
+        [this] {
+            const bool topMost = !this->isTopMost();
+            getSettings()->windowTopMost = topMost;
+            // The window can differ from the setting if it was toggled from the
+            // notebook's menu. In that case, the setting might not have changed.
+            this->setTopMost(topMost);
+        },
+        SvgButton::Src{
+            .dark = ":/buttons/pinDisabled-darkMode.svg",
+            .light = ":/buttons/pinDisabled-lightMode.svg",
+        });
+    this->pinButton_->setPadding({7, 7});
+    QObject::connect(this, &BaseWindow::topMostChanged, this,
+                     &Window::updatePinButton);
+    this->updatePinButton();
+
     // updates
     auto *update = this->addTitleBarButton<SvgButton>(
         [] {}, SvgButton::Src{
@@ -297,6 +315,27 @@ void Window::updateStreamerModeIcon()
     assert(false && "Streamer mode TitleBar icon should not exist on non-Windows OSes");
     // clang-format on
 #endif
+}
+
+void Window::updatePinButton()
+{
+    if (this->isTopMost())
+    {
+        this->pinButton_->setSource({
+            .dark = ":/buttons/pinEnabled.svg",
+            .light = ":/buttons/pinEnabled.svg",
+        });
+        this->pinButton_->setToolTip(
+            "Window is kept on top (click to unpin)");
+    }
+    else
+    {
+        this->pinButton_->setSource({
+            .dark = ":/buttons/pinDisabled-darkMode.svg",
+            .light = ":/buttons/pinDisabled-lightMode.svg",
+        });
+        this->pinButton_->setToolTip("Keep window on top");
+    }
 }
 
 void Window::themeChangedEvent()
