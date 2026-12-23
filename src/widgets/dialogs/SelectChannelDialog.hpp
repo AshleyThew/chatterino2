@@ -38,6 +38,7 @@ protected:
 
 namespace chatterino {
 
+class MyChannelsButton;
 class EditableModelView;
 class IndirectChannel;
 class SizedNotebook;
@@ -75,6 +76,7 @@ private:
         detail::AutoCheckedRadioButton *channel;
         QLabel *channelLabel;
         QLineEdit *channelName;
+        MyChannelsButton *myTwitchChannels;
 
         detail::AutoCheckedRadioButton *whispers;
         QLabel *whispersLabel;

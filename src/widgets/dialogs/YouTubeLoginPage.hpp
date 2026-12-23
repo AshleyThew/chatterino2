@@ -4,18 +4,19 @@
 
 #pragma once
 
+#include "widgets/dialogs/OAuthLoginPage.hpp"
+
 #include <QLineEdit>
-#include <QWidget>
 
 namespace chatterino {
 
-class YouTubeLoginPage : public QWidget
+class YouTubeLoginPage : public OAuthLoginPage
 {
 public:
     YouTubeLoginPage();
 
 protected:
-    void paintEvent(QPaintEvent *event) override;
+    QUrl authorizeURL() override;
 
 private:
     void startLogin();
@@ -23,6 +24,7 @@ private:
     struct {
         QLineEdit *clientID = nullptr;
         QLineEdit *clientSecret = nullptr;
+        QLineEdit *loginHint = nullptr;
     } ui;
 };
 

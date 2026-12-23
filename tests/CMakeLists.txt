@@ -82,6 +82,9 @@ set(test_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/MultiChannel.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/YouTubeApi.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/YouTubeParser.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/OAuthLogin.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/AccountModel.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/MyChannels.cpp
     # Add your new file above this line!
 
     ${CMAKE_CURRENT_LIST_DIR}/src/lib/Snapshot.cpp

@@ -1,0 +1,31 @@
+name = "kick-auth-proxy"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# Set to false after adding a custom domain, so there's only one way in.
+workers_dev = true
+preview_urls = false
+
+# To use a custom domain (its zone must be on the same Cloudflare account),
+# uncomment this. It has to stay above the [tables] below.
+# routes = [{ pattern = "kick-auth.example.com", custom_domain = true }]
+
+[vars]
+# Public. The client secret must NOT be added here, use
+#   npx wrangler secret put KICK_CLIENT_SECRET
+KICK_CLIENT_ID = "01MAJBXB4T4DRAGN6C9STH74QE"
+
+# Per client IP and Cloudflare location. namespace_id can be any positive
+# integer that isn't used by another rate limiter on the account.
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "38275"
+simple = { limit = 20, period = 60 }
+
+# Only keep the line logged by the worker itself. Invocation logs would add the
+# URL and headers (including the IP) of every request.
+[observability]
+enabled = true
+
+[observability.logs]
+invocation_logs = false

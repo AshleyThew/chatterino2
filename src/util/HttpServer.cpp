@@ -203,4 +203,9 @@ uint16_t HttpServer::port() const
     return this->tcpServer_->serverPort();
 }
 
+QString HttpServer::errorString() const
+{
+    return this->tcpServer_->errorString();
+}
+
 }  // namespace chatterino

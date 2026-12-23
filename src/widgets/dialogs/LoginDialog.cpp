@@ -266,6 +266,88 @@ LoginDialog::LoginDialog(QWidget *parent)
 
     this->ui_.tabWidget.addTab(&this->ui_.kick, "Kick");
     this->ui_.tabWidget.addTab(&this->ui_.youtube, "YouTube");
+
+    for (OAuthLoginPage *page : std::initializer_list<OAuthLoginPage *>{
+             &this->ui_.kick, &this->ui_.youtube})
+    {
+        QObject::connect(page, &OAuthLoginPage::loginFinished, this,
+                         &LoginDialog::onLoginFinished);
+    }
+}
+
+void LoginDialog::reject()
+{
+    if (this->closePrompt_)
+    {
+        return;
+    }
+
+    const auto waiting = this->pagesWithLogin();
+    if (!waiting.empty())
+    {
+        QMessageBox prompt(this);
+        prompt.setWindowTitle("Login in progress");
+        prompt.setIcon(QMessageBox::Warning);
+        prompt.setText(
+            waiting.size() == 1
+                ? QString("A %1 login is still waiting for the browser. "
+                          "Closing this window cancels it.")
+                      .arg(waiting.front()->platformName())
+                : QString("Multiple logins are still waiting for the browser. "
+                          "Closing this window cancels them."));
+        auto *keep = prompt.addButton("Keep waiting", QMessageBox::RejectRole);
+        auto *cancel =
+            prompt.addButton("Cancel login", QMessageBox::DestructiveRole);
+        prompt.setDefaultButton(keep);
+        prompt.setEscapeButton(keep);
+
+        this->closePrompt_ = &prompt;
+        prompt.exec();
+        this->closePrompt_ = nullptr;
+
+        // The logins might have finished in the meantime. In that case, there's
+        // nothing to wait for anymore.
+        const auto stillWaiting = this->pagesWithLogin();
+        if (prompt.clickedButton() != cancel && !stillWaiting.empty())
+        {
+            return;
+        }
+        for (auto *page : stillWaiting)
+        {
+            page->cancelLogin();
+        }
+    }
+
+    QDialog::reject();
+}
+
+std::vector<OAuthLoginPage *> LoginDialog::pagesWithLogin()
+{
+    std::vector<OAuthLoginPage *> pages;
+    for (OAuthLoginPage *page : std::initializer_list<OAuthLoginPage *>{
+             &this->ui_.kick, &this->ui_.youtube})
+    {
+        if (page->hasLoginInProgress())
+        {
+            pages.push_back(page);
+        }
+    }
+    return pages;
+}
+
+void LoginDialog::onLoginFinished()
+{
+    if (!this->closePrompt_)
+    {
+        this->close();
+        return;
+    }
+
+    if (this->pagesWithLogin().empty())
+    {
+        // reject() closes this dialog once the prompt is gone.
+        this->closePrompt_->reject();
+    }
 }
 
 }  // namespace chatterino

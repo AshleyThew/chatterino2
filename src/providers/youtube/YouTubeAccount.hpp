@@ -67,6 +67,11 @@ public:
     {
         return this->data_.title;
     }
+    /// Without a leading '@'. Might be empty.
+    const QString &handle() const
+    {
+        return this->data_.handle;
+    }
     /// The name shown in chat (without a leading '@')
     const QString &username() const
     {

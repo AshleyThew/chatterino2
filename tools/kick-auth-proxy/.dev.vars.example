@@ -1,0 +1,3 @@
+# Only for `npx wrangler dev`. Copy to .dev.vars (ignored by Git) and fill in.
+# The deployed proxy gets its secret from `npx wrangler secret put KICK_CLIENT_SECRET`.
+KICK_CLIENT_SECRET=replace-me

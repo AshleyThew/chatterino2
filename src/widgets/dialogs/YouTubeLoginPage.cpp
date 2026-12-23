@@ -4,286 +4,92 @@
 
 #include "widgets/dialogs/YouTubeLoginPage.hpp"
 
-#include "Application.hpp"
-#include "common/network/NetworkRequest.hpp"
-#include "common/network/NetworkResult.hpp"
-#include "common/QLogging.hpp"
-#include "controllers/accounts/AccountController.hpp"
-#include "providers/youtube/YouTubeAccount.hpp"
-#include "providers/youtube/YouTubeApi.hpp"
 #include "providers/youtube/YouTubeCredentials.hpp"
 #include "singletons/Settings.hpp"
-#include "singletons/Theme.hpp"
-#include "util/HttpServer.hpp"
+#include "widgets/dialogs/YouTubeAuthSession.hpp"
 
-#include <QApplication>
-#include <QClipboard>
-#include <QCryptographicHash>
-#include <QDesktopServices>
-#include <QDialog>
-#include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QLabel>
 #include <QMessageBox>
-#include <QPainter>
-#include <QPointer>
 #include <QPushButton>
-#include <QRandomGenerator>
 #include <QStringBuilder>
-#include <QUrlQuery>
-#include <QVBoxLayout>
 
-#include <array>
 #include <utility>
 
 namespace {
 
-using namespace chatterino;
 using namespace Qt::Literals;
 
-const QString SCOPE = u"https://www.googleapis.com/auth/youtube.force-ssl"_s;
-
-/// Generate 256 bits of randomness (43 characters after encoding). For the code
-/// verifier, this is the shortest allowed length.
-QByteArray generateToken()
+QString makeInstructions(bool hasBuildCredentials)
 {
-    std::array<quint32, 8> data{};
-    QRandomGenerator::system()->fillRange(data.data(), data.size());
-    return QByteArray(reinterpret_cast<const char *>(data.data()), sizeof(data))
-        .toBase64(QByteArray::Base64UrlEncoding |
-                  QByteArray::OmitTrailingEquals);
+    const QString credentials =
+        hasBuildCredentials
+            ? u"Paste the client ID and secret below, or leave both empty to "
+              "use the ones built into this build (then you don't need to "
+              "create your own in steps 1\u20135)."_s
+            : u"Paste the client ID and secret below."_s;
+
+    return u"<ol>"
+           "<li>Open the <a href=\"https://console.cloud.google.com\">Google "
+           "Cloud console</a>, signed in with the Google account that manages "
+           "your YouTube channel, and create a new project (project picker "
+           "\u2192 <b>New project</b>). Don't use this project for anything "
+           "else, don't attach a billing account, and don't create an API "
+           "key.</li>"
+           "<li>Open <b>Google Auth Platform</b> \u2192 <b>Get started</b>. "
+           "Enter an app name and your email. For <b>Audience</b>, choose "
+           "<b>External</b> (<b>Internal</b> is only offered to Google "
+           "Workspace organisations).</li>"
+           "<li>On the <b>Audience</b> page, leave the publishing status on "
+           "<b>Testing</b> and add your Google account under <b>Test "
+           "users</b>. Only the listed users can log in, which keeps strangers "
+           "from using your client.<br>"
+           "In testing, Google expires the login after 7 days and you have to "
+           "log in again. <b>Publish app</b> removes this limit, but then "
+           "anyone who has your client ID can log in with their own account "
+           "and use up your daily quota.</li>"
+           "<li>Go to <b>Clients</b> \u2192 <b>Create client</b> and choose "
+           "the application type <b>Desktop app</b>. Copy the client ID and "
+           "the client secret (the secret is only shown once).</li>"
+           "<li>Go to <b>APIs &amp; Services</b> \u2192 <b>Library</b> "
+           "\u2192 <b>YouTube Data API v3</b> and press <b>Enable</b>. Make "
+           "sure the same project is selected.</li>"
+           "<li>"_s %
+           credentials %
+           u" Optionally, enter the email of your Google account. Then press "
+           "<b>Start</b>.</li>"
+           "<li>In the browser, pick your Google account. If Google asks to "
+           "\u201cChoose your account or a brand account\u201d, pick the "
+           "YouTube channel you stream on. Approve the permission, and keep "
+           "this window open until the browser says you can close the "
+           "tab.</li>"
+           "</ol>"
+           "<b>Troubleshooting</b>"
+           "<ul>"
+           "<li><b>Error 403: client_user_mismatch</b>: Either you picked the "
+           "wrong Google account, or the client was created with Google's "
+           "\u201cpersonal use\u201d quick setup. Such a client only works "
+           "for the account that created it and not for Brand Account "
+           "channels. Press <b>Start</b> again and pick the other account, or "
+           "create a normal project as described above.</li>"
+           "<li><b>Error 403: access_denied</b> or \u201chas not completed "
+           "the Google verification process\u201d: Your Google account is not "
+           "in the list of test users (step 3).</li>"
+           "<li><b>127.0.0.1 refused to connect</b>: This window was closed or "
+           "the login was cancelled before the browser finished. Press "
+           "<b>Start</b> again and use the new link.</li>"
+           "<li><b>Sending says the quota is used up</b>: Each message costs "
+           "20 of the project's 10,000 daily units (about 500 messages a day). "
+           "The quota resets at midnight Pacific time.</li>"
+           "</ul>"_s;
 }
-
-/// Logs in through the browser. Google redirects to a local server when done.
-///
-/// See https://developers.google.com/identity/protocols/oauth2/native-app
-class YouTubeAuthDialog : public QDialog
-{
-public:
-    YouTubeAuthDialog(youtube::ClientCredentials credentials, QWidget *parent)
-        : QDialog(parent)
-        , credentials(std::move(credentials))
-        , codeVerifier(generateToken())
-        , state(QString::fromLatin1(generateToken()))
-        , statusLabel(new QLabel(u"Waiting..."_s))
-    {
-        this->setAttribute(Qt::WA_DeleteOnClose);
-        this->setWindowTitle(u"Log in to YouTube"_s);
-
-        auto *server = new HttpServer(0, this);
-        server->setHandler([this](const QString &path) {
-            return this->handleRequest(path);
-        });
-
-        auto *root = new QVBoxLayout(this);
-        this->statusLabel->setWordWrap(true);
-        this->statusLabel->setTextFormat(Qt::PlainText);
-        root->addWidget(this->statusLabel, 1);
-        root->addWidget(new QLabel(u"This window will close automatically."_s));
-
-        auto *urlButtonLayout = new QHBoxLayout;
-        auto *openUrl = new QPushButton(u"Log in (Opens in browser)"_s);
-        urlButtonLayout->addWidget(openUrl, 1);
-        auto *copyUrl = new QPushButton(u"Copy URL"_s);
-        urlButtonLayout->addWidget(copyUrl, 1);
-        root->addLayout(urlButtonLayout);
-
-        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
-        root->addWidget(buttons);
-        QObject::connect(buttons, &QDialogButtonBox::rejected, this,
-                         &QDialog::reject);
-
-        if (server->port() == 0)
-        {
-            openUrl->setEnabled(false);
-            copyUrl->setEnabled(false);
-            this->statusLabel->setText(
-                u"Failed to start the local server for the login."_s);
-            return;
-        }
-        this->redirectURL =
-            u"http://127.0.0.1:" % QString::number(server->port());
-
-        const auto challenge =
-            QCryptographicHash::hash(this->codeVerifier,
-                                     QCryptographicHash::Sha256)
-                .toBase64(QByteArray::Base64UrlEncoding |
-                          QByteArray::OmitTrailingEquals);
-        const auto query = YouTubeApi::encodeForm({
-            {u"response_type"_s, u"code"_s},
-            {u"client_id"_s, this->credentials.clientID},
-            {u"redirect_uri"_s, this->redirectURL},
-            {u"scope"_s, SCOPE},
-            {u"access_type"_s, u"offline"_s},
-            {u"prompt"_s, u"consent"_s},
-            {u"code_challenge"_s, QString::fromLatin1(challenge)},
-            {u"code_challenge_method"_s, u"S256"_s},
-            {u"state"_s, this->state},
-        });
-        const auto authURL =
-            QUrl::fromEncoded(YouTubeApi::AUTHORIZE_URL.toUtf8() + '?' + query);
-
-        QObject::connect(openUrl, &QPushButton::clicked, this, [authURL] {
-            QDesktopServices::openUrl(authURL);
-        });
-        QObject::connect(copyUrl, &QPushButton::clicked, this, [authURL] {
-            QApplication::clipboard()->setText(
-                authURL.toString(QUrl::FullyEncoded));
-        });
-    }
-
-private:
-    std::pair<unsigned, QByteArray> handleRequest(const QString &path)
-    {
-        const auto queryIdx = path.indexOf('?');
-        if (queryIdx < 0)
-        {
-            // e.g. /favicon.ico
-            return {404, "Not found"_ba};
-        }
-        const QUrlQuery query(path.mid(queryIdx + 1));
-
-        if (query.queryItemValue(u"state"_s, QUrl::FullyDecoded) != this->state)
-        {
-            return {400, "State mismatch!"_ba};
-        }
-        if (query.hasQueryItem(u"error"_s))
-        {
-            const auto error =
-                query.queryItemValue(u"error"_s, QUrl::FullyDecoded);
-            this->statusLabel->setText(
-                error == u"access_denied"
-                    ? u"The login was denied."_s
-                    : QString(u"Failed to log in: " % error));
-            return {200, "The login failed. You can close this tab now."_ba};
-        }
-
-        const auto code = query.queryItemValue(u"code"_s, QUrl::FullyDecoded);
-        if (code.isEmpty())
-        {
-            return {400, "No code"_ba};
-        }
-        if (!std::exchange(this->requestedToken, true))
-        {
-            this->requestToken(code);
-        }
-
-        // Don't keep the code in the browser's history.
-        return {
-            200,
-            "<!DOCTYPE html><html><head><title>Chatterino</title></head>"
-            "<body><script>history.replaceState(null, '', '/')</script>"
-            "You can close this tab now.</body></html>"_ba,
-        };
-    }
-
-    void fail(const QString &error)
-    {
-        qCWarning(chatterinoYouTube) << "Failed to log in:" << error;
-        this->statusLabel->setText(u"Failed to log in: " % error);
-        // Allow another attempt
-        this->requestedToken = false;
-    }
-
-    void requestToken(const QString &code)
-    {
-        this->statusLabel->setText(u"Logging in..."_s);
-
-        std::vector<std::pair<QString, QString>> payload{
-            {u"grant_type"_s, u"authorization_code"_s},
-            {u"client_id"_s, this->credentials.clientID},
-            {u"redirect_uri"_s, this->redirectURL},
-            {u"code_verifier"_s, QString::fromLatin1(this->codeVerifier)},
-            {u"code"_s, code},
-        };
-        if (!this->credentials.clientSecret.isEmpty())
-        {
-            payload.emplace_back(u"client_secret"_s,
-                                 this->credentials.clientSecret);
-        }
-
-        NetworkRequest(QUrl(YouTubeApi::TOKEN_URL), NetworkRequestType::Post)
-            .header("Content-Type", "application/x-www-form-urlencoded")
-            .payload(YouTubeApi::encodeForm(payload))
-            .hideRequestBody()
-            .timeout(20'000)
-            .caller(this)
-            .onError([this](const NetworkResult &result) {
-                this->fail(YouTubeApi::formatOAuthError(result));
-            })
-            .onSuccess([this](const NetworkResult &result) {
-                this->getAuthenticatedUser(result.parseJson());
-            })
-            .execute();
-    }
-
-    void getAuthenticatedUser(const QJsonObject &tokenData)
-    {
-        YouTubeAccountData data{
-            .clientID = this->credentials.clientID,
-            .clientSecret = this->credentials.clientSecret,
-            .authToken = tokenData["access_token"_L1].toString(),
-            .refreshToken = tokenData["refresh_token"_L1].toString(),
-            .expiresAt = YouTubeApi::expiryFromNow(tokenData["expires_in"_L1]),
-        };
-        if (data.authToken.isEmpty() || data.refreshToken.isEmpty())
-        {
-            this->fail(u"Google didn't return a token."_s);
-            return;
-        }
-
-        // The user can uncheck permissions in the browser.
-        if (tokenData.contains("scope"_L1) &&
-            !tokenData["scope"_L1].toString().split(' ').contains(SCOPE))
-        {
-            this->fail(
-                u"The permission to use your YouTube account wasn't granted."_s);
-            return;
-        }
-
-        YouTubeApi::getOwnChannel(
-            data.authToken, [self = QPointer<YouTubeAuthDialog>(this),
-                             data](const ExpectedStr<YouTubeUser> &user) {
-                if (!self)
-                {
-                    return;
-                }
-                if (!user)
-                {
-                    self->fail(user.error());
-                    return;
-                }
-
-                auto account = data;
-                account.channelID = user->channelID;
-                account.title = user->title;
-                account.handle = user->handle;
-                account.save();
-
-                auto &youtube = getApp()->getAccounts()->youtube;
-                youtube.reloadUsers();
-                youtube.currentID = account.channelID;
-                std::ignore = getSettings()->requestSave();
-
-                self->accept();
-                self->close();
-            });
-    }
-
-    youtube::ClientCredentials credentials;
-    QByteArray codeVerifier;
-    QString state;
-    QString redirectURL;
-    bool requestedToken = false;
-
-    QLabel *statusLabel;
-};
 
 }  // namespace
 
 namespace chatterino {
 
 YouTubeLoginPage::YouTubeLoginPage()
+    : OAuthLoginPage(u"YouTube"_s)
 {
     const auto fallback = youtube::buildCredentials();
     const bool hasFallback = !fallback.clientID.isEmpty();
@@ -292,18 +98,12 @@ YouTubeLoginPage::YouTubeLoginPage()
 
     auto *topLabel = new QLabel(
         u"You only need to log in to send messages. Reading chats works "
-        u"without an account.<br><br>"
-        u"Create a project in the <a "
-        u"href=\"https://console.cloud.google.com/\">Google Cloud console</a>, "
-        u"enable the <b>YouTube Data API v3</b>, create an OAuth client of the "
-        u"type <b>Desktop app</b>, and paste its client ID and secret here. "
-        u"While the project is in testing, you also need to add your account "
-        u"as "
-        u"a test user."_s);
+        u"without an account."_s);
     topLabel->setWordWrap(true);
-    topLabel->setOpenExternalLinks(true);
-    topLabel->setTextInteractionFlags(Qt::TextBrowserInteraction);
     root->addRow(topLabel);
+
+    this->addInstructions(root);
+    this->setInstructions(makeInstructions(hasFallback));
 
     if (hasFallback)
     {
@@ -322,10 +122,20 @@ YouTubeLoginPage::YouTubeLoginPage()
     this->ui.clientSecret->setText(getSettings()->youtubeClientSecret);
     root->addRow(u"Client Secret:"_s, this->ui.clientSecret);
 
+    this->ui.loginHint = new QLineEdit;
+    this->ui.loginHint->setPlaceholderText(u"you@gmail.com (optional)"_s);
+    this->ui.loginHint->setText(getSettings()->youtubeLoginHint);
+    root->addRow(u"Google account:"_s, this->ui.loginHint);
+
     auto *startButton = new QPushButton(u"Start"_s);
     root->addRow(startButton);
     QObject::connect(startButton, &QPushButton::clicked, this,
                      &YouTubeLoginPage::startLogin);
+
+    this->addLoginRows(root);
+
+    this->setInstructionsExpanded(!hasFallback &&
+                                  this->ui.clientID->text().isEmpty());
 }
 
 void YouTubeLoginPage::startLogin()
@@ -348,21 +158,36 @@ void YouTubeLoginPage::startLogin()
         return;
     }
 
-    auto *dialog = new YouTubeAuthDialog(std::move(credentials), this);
-    QObject::connect(dialog, &QDialog::accepted, this, [this] {
-        this->window()->close();
-    });
-    dialog->show();
+    // Links from the current session stay valid if nothing changed.
+    const auto *current = qobject_cast<YouTubeAuthSession *>(this->session());
+    if (!current || current->credentials() != credentials)
+    {
+        this->cancelLogin();
+        auto *session = new YouTubeAuthSession(std::move(credentials), this);
+        if (!session->isListening())
+        {
+            this->setStatus(
+                u"Failed to start the local server for the login: " %
+                session->listenError());
+            delete session;
+            return;
+        }
+        this->setSession(session);
+    }
+    this->openBrowser();
 }
 
-void YouTubeLoginPage::paintEvent(QPaintEvent * /*event*/)
+QUrl YouTubeLoginPage::authorizeURL()
 {
-    QPainter painter(this);
-    // The default QFrame background in the fusion theme has very poor contrast
-    // on links, because it's bright gray.
-    painter.setBrush(getTheme()->window.background);
-    painter.setPen({});
-    painter.drawRect(this->rect());
+    const auto *session = qobject_cast<YouTubeAuthSession *>(this->session());
+    if (!session)
+    {
+        return {};
+    }
+
+    const auto loginHint = this->ui.loginHint->text().trimmed();
+    getSettings()->youtubeLoginHint = loginHint;
+    return session->authorizeURL(loginHint);
 }
 
 }  // namespace chatterino

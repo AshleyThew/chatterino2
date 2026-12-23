@@ -34,6 +34,19 @@ int AccountModel::beforeInsert(const std::shared_ptr<Account> &item,
                                std::vector<QStandardItem *> &row,
                                int proposedIndex)
 {
+    // The proposed index is the row of the account that's currently at the
+    // item's position. If that's the first account of another category, the
+    // item must be inserted before that category's header, not after it.
+    if (proposedIndex > 0)
+    {
+        const auto &previous = this->rows()[proposedIndex - 1];
+        if (previous.isCustomRow &&
+            previous.items[0]->text() != item->getCategory())
+        {
+            proposedIndex--;
+        }
+    }
+
     if (this->categoryCount_[item->getCategory()]++ == 0)
     {
         auto newRow = this->createRow();

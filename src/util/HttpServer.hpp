@@ -29,6 +29,9 @@ public:
     /// 0). Returns 0 if the server failed to listen.
     uint16_t port() const;
 
+    /// Describes why the server failed to listen.
+    QString errorString() const;
+
 private:
     HandlerCb handler_;
     QTcpServer *tcpServer_ = nullptr;

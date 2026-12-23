@@ -17,6 +17,8 @@ struct ClientCredentials {
     QString clientID;
     /// Might be empty
     QString clientSecret;
+
+    bool operator==(const ClientCredentials &other) const = default;
 };
 
 /// The credentials set when building. All fields might be empty.

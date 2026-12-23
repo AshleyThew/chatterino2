@@ -723,6 +723,8 @@ public:
     // with one, so users need to provide their own.
     QStringSetting youtubeClientID = {"/youtube/oauth/clientID", ""};
     QStringSetting youtubeClientSecret = {"/youtube/oauth/clientSecret", ""};
+    // Email of the Google account to preselect when logging in (optional).
+    QStringSetting youtubeLoginHint = {"/youtube/oauth/loginHint", ""};
 
     EnumStringSetting<ChatSendProtocol> chatSendProtocol = {
         "/misc/chatSendProtocol", ChatSendProtocol::Default};

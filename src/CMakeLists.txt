@@ -469,6 +469,8 @@ set(SOURCE_FILES
         providers/kick/KickAccountManager.hpp
         providers/kick/KickApi.cpp
         providers/kick/KickApi.hpp
+        providers/kick/KickAuthProxy.cpp
+        providers/kick/KickAuthProxy.hpp
         providers/kick/KickBadges.cpp
         providers/kick/KickBadges.hpp
         providers/kick/KickChannel.cpp
@@ -709,6 +711,8 @@ set(SOURCE_FILES
         util/LoadPixmap.hpp
         util/MultiChannel.cpp
         util/MultiChannel.hpp
+        util/MyChannels.cpp
+        util/MyChannels.hpp
         util/OnceFlag.cpp
         util/OnceFlag.hpp
         util/QMagicEnum.hpp
@@ -845,8 +849,16 @@ set(SOURCE_FILES
         widgets/dialogs/font/PreviewWidget.cpp
         widgets/dialogs/font/PreviewWidget.hpp
 
+        widgets/dialogs/KickAuthSession.cpp
+        widgets/dialogs/KickAuthSession.hpp
         widgets/dialogs/KickLoginPage.cpp
         widgets/dialogs/KickLoginPage.hpp
+        widgets/dialogs/OAuthLoginPage.cpp
+        widgets/dialogs/OAuthLoginPage.hpp
+        widgets/dialogs/OAuthLoginSession.cpp
+        widgets/dialogs/OAuthLoginSession.hpp
+        widgets/dialogs/YouTubeAuthSession.cpp
+        widgets/dialogs/YouTubeAuthSession.hpp
         widgets/dialogs/YouTubeLoginPage.cpp
         widgets/dialogs/YouTubeLoginPage.hpp
         widgets/dialogs/LastRunCrashDialog.cpp
@@ -1346,6 +1358,28 @@ set_source_files_properties(providers/youtube/YouTubeCredentials.cpp
     PROPERTIES
     COMPILE_DEFINITIONS
     "CHATTERINO_YOUTUBE_CLIENT_ID=\"${CHATTERINO_YOUTUBE_CLIENT_ID}\";CHATTERINO_YOUTUBE_CLIENT_SECRET=\"${CHATTERINO_YOUTUBE_CLIENT_SECRET}\""
+    SKIP_PRECOMPILE_HEADERS ON
+    )
+
+# Same for the Kick auth proxy.
+string(REGEX REPLACE "/+$" "" _kick_proxy_url "${CHATTERINO_KICK_AUTH_PROXY_URL}")
+if (NOT _kick_proxy_url MATCHES "^(https://.|http://(localhost|127\\.0\\.0\\.1)(:|$))")
+    message(FATAL_ERROR "CHATTERINO_KICK_AUTH_PROXY_URL must be an https:// URL, it's used to send tokens")
+endif ()
+# The proxy only accepts requests for its own app, so these belong together.
+string(COMPARE EQUAL "${_kick_proxy_url}" "${_KICK_DEFAULT_AUTH_PROXY_URL}" _kick_default_url)
+string(COMPARE EQUAL "${CHATTERINO_KICK_CLIENT_ID}" "${_KICK_DEFAULT_CLIENT_ID}" _kick_default_id)
+if (NOT CHATTERINO_KICK_CLIENT_ID OR NOT _kick_default_url EQUAL _kick_default_id)
+    message(FATAL_ERROR "CHATTERINO_KICK_AUTH_PROXY_URL and CHATTERINO_KICK_CLIENT_ID must be set together")
+endif ()
+set(_kick_proxy_name "${CHATTERINO_KICK_AUTH_PROXY_NAME}")
+if (NOT _kick_proxy_name)
+    string(REGEX REPLACE "^https?://" "" _kick_proxy_name "${_kick_proxy_url}")
+endif ()
+set_source_files_properties(providers/kick/KickAuthProxy.cpp
+    PROPERTIES
+    COMPILE_DEFINITIONS
+    "CHATTERINO_KICK_AUTH_PROXY_URL=\"${_kick_proxy_url}\";CHATTERINO_KICK_AUTH_PROXY_NAME=\"${_kick_proxy_name}\";CHATTERINO_KICK_CLIENT_ID=\"${CHATTERINO_KICK_CLIENT_ID}\""
     SKIP_PRECOMPILE_HEADERS ON
     )
 

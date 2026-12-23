@@ -18,10 +18,13 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QTabWidget>
 #include <QtCore/QVariant>
 #include <QVBoxLayout>
+
+#include <vector>
 
 namespace chatterino {
 
@@ -72,7 +75,18 @@ class LoginDialog : public QDialog
 public:
     LoginDialog(QWidget *parent);
 
+    /// All ways to close this dialog end up here. If a login is still waiting
+    /// for the browser, this asks before cancelling it.
+    void reject() override;
+
 private:
+    /// The pages where closing this dialog would cancel a login
+    std::vector<OAuthLoginPage *> pagesWithLogin();
+    void onLoginFinished();
+
+    /// Set while asking whether to cancel the logins
+    QMessageBox *closePrompt_ = nullptr;
+
     struct {
         QVBoxLayout mainLayout;
 

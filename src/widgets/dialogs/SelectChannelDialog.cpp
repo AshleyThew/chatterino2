@@ -6,6 +6,7 @@
 
 #include "Application.hpp"
 #include "common/QLogging.hpp"
+#include "controllers/accounts/AccountController.hpp"
 #include "controllers/hotkeys/HotkeyController.hpp"
 #include "providers/kick/KickChatServer.hpp"
 #include "providers/twitch/TwitchIrcServer.hpp"
@@ -13,6 +14,7 @@
 #include "singletons/Fonts.hpp"
 #include "singletons/Theme.hpp"
 #include "util/MultiChannel.hpp"
+#include "util/MyChannels.hpp"
 #include "widgets/BasePopup.hpp"
 #include "widgets/helper/SizedNotebook.hpp"
 
@@ -20,15 +22,90 @@
 #include <QEvent>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPushButton>
 #include <QTableView>
 #include <QVBoxLayout>
 
 #include <vector>
+
+namespace chatterino {
+
+/// A drop-down with the channels of the accounts the user is logged in with on
+/// one platform. Selecting one enters its name in a text field.
+///
+/// This is hidden if there's no account.
+class MyChannelsButton : public QPushButton
+{
+public:
+    MyChannelsButton(MultiChannel::Platform platform, QLineEdit *target,
+                     QWidget *parent)
+        : QPushButton("My channels", parent)
+        , platform_(platform)
+        , target_(target)
+    {
+        this->setMenu(new QMenu(this));
+        this->setToolTip("Pick the channel of an account you're logged in "
+                         "with");
+        this->refresh();
+
+        auto *accounts = getApp()->getAccounts();
+        const auto onUpdate = [this] {
+            this->refresh();
+        };
+        this->signalHolder_.managedConnect(accounts->twitch.userListUpdated,
+                                           onUpdate);
+        this->signalHolder_.managedConnect(accounts->kick.userListUpdated,
+                                           onUpdate);
+        this->signalHolder_.managedConnect(accounts->youtube.userListUpdated,
+                                           onUpdate);
+    }
+
+    void setPlatform(MultiChannel::Platform platform)
+    {
+        this->platform_ = platform;
+        this->refresh();
+    }
+
+    /// Show this button if there's an account
+    void setWanted(bool wanted)
+    {
+        this->wanted_ = wanted;
+        this->refresh();
+    }
+
+private:
+    void refresh()
+    {
+        this->menu()->clear();
+        for (const auto &channel : myChannels(*getApp()->getAccounts()))
+        {
+            if (channel.platform != this->platform_)
+            {
+                continue;
+            }
+            auto text = channel.label;
+            text.replace('&', "&&");  // '&' marks a mnemonic
+            this->menu()->addAction(text, this, [this, name = channel.name] {
+                this->target_->setText(name);
+                this->target_->setFocus();
+            });
+        }
+        this->setVisible(this->wanted_ && !this->menu()->isEmpty());
+    }
+
+    MultiChannel::Platform platform_;
+    QLineEdit *target_;
+    bool wanted_ = true;
+    pajlada::Signals::SignalHolder signalHolder_;
+};
+
+}  // namespace chatterino
 
 namespace {
 
@@ -73,7 +150,20 @@ public:
         updatePlaceholder();
         QObject::connect(this->platform, &QComboBox::currentIndexChanged, this,
                          updatePlaceholder);
-        layout->addWidget(this->name);
+
+        auto *nameLayout = new QHBoxLayout;
+        layout->addLayout(nameLayout);
+        nameLayout->addWidget(this->name, 1);
+        auto *mine = new MyChannelsButton(
+            this->platform->currentData().value<MultiChannel::Platform>(),
+            this->name, this);
+        nameLayout->addWidget(mine);
+        QObject::connect(
+            this->platform, &QComboBox::currentIndexChanged, mine,
+            [this, mine] {
+                mine->setPlatform(this->platform->currentData()
+                                      .value<MultiChannel::Platform>());
+            });
 
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok |
                                              QDialogButtonBox::Cancel);
@@ -131,8 +221,26 @@ private:
     QLineEdit *name = nullptr;
 };
 
-QListWidgetItem *makeMultiChannelItem(const MultiChannel::Spec &spec)
+/// @param label The name shown to the user. If this is empty, the name from the
+///              user's account or `spec` is used.
+QListWidgetItem *makeMultiChannelItem(const MultiChannel::Spec &spec,
+                                      QString label = {})
 {
+    if (label.isEmpty())
+    {
+        label = spec.name;
+        for (const auto &channel : myChannels(*getApp()->getAccounts()))
+        {
+            // The names of YouTube channels might be IDs
+            if (channel.platform == MultiChannel::Platform::YouTube &&
+                channel.spec().isSameChannel(spec))
+            {
+                label = channel.label;
+                break;
+            }
+        }
+    }
+
     QString name;
     switch (spec.platform)
     {
@@ -146,7 +254,7 @@ QListWidgetItem *makeMultiChannelItem(const MultiChannel::Spec &spec)
             name += u"[Y] ";
             break;
     }
-    name += spec.name;
+    name += label;
     auto *item = new QListWidgetItem(name);
     item->setData(Qt::UserRole, QVariant::fromValue(spec));
     return item;
@@ -154,21 +262,26 @@ QListWidgetItem *makeMultiChannelItem(const MultiChannel::Spec &spec)
 
 QListWidgetItem *makeMultiChannelItem(const MultiChannel::ChildChannel &chan)
 {
-    return makeMultiChannelItem(MultiChannel::Spec{
-        .platform = chan.platform,
-        .name = chan.channel->getName(),
-    });
+    const auto spec = chan.spec();
+    // The title of YouTube channels is only known once they're loaded
+    if (chan.platform == MultiChannel::Platform::YouTube &&
+        chan.displayName() != spec.name)
+    {
+        return makeMultiChannelItem(spec, chan.displayName());
+    }
+    return makeMultiChannelItem(spec);
 }
 
 /// Add an item for `spec` or select the existing one if the channel is already
 /// in the list.
 void addMultiChannelItem(QListWidget *list, const MultiChannel::Spec &spec)
 {
+    const auto mine = myChannels(*getApp()->getAccounts());
     for (int i = 0; i < list->count(); i++)
     {
         const auto existing =
             list->item(i)->data(Qt::UserRole).value<MultiChannel::Spec>();
-        if (existing.isSameChannel(spec))
+        if (isSameChannel(mine, existing, spec))
         {
             list->setCurrentRow(i);
             return;
@@ -217,12 +330,20 @@ SelectChannelDialog::SelectChannelDialog(QWidget *parent)
 
     ui.channelName = new QLineEdit();
     ui.channelName->setVisible(false);
-    layout->addWidget(ui.channelName);
+    auto *channelNameLayout = new QHBoxLayout;
+    layout->addLayout(channelNameLayout);
+    channelNameLayout->addWidget(ui.channelName, 1);
+
+    ui.myTwitchChannels = new MyChannelsButton(MultiChannel::Platform::Twitch,
+                                               ui.channelName, ui.twitchPage);
+    ui.myTwitchChannels->setWanted(false);
+    channelNameLayout->addWidget(ui.myTwitchChannels);
 
     QObject::connect(ui.channel, &AutoCheckedRadioButton::toggled, this,
                      [this](bool enabled) {
                          auto &ui = this->ui_;
                          ui.channelName->setVisible(enabled);
+                         ui.myTwitchChannels->setWanted(enabled);
                          ui.channelLabel->setVisible(enabled);
 
                          if (enabled)
@@ -347,7 +468,12 @@ SelectChannelDialog::SelectChannelDialog(QWidget *parent)
 
         ui.kickName = new QLineEdit();
         ui.kickName->setPlaceholderText("Username");
-        layout->addWidget(ui.kickName);
+
+        auto *nameLayout = new QHBoxLayout;
+        layout->addLayout(nameLayout);
+        nameLayout->addWidget(ui.kickName, 1);
+        nameLayout->addWidget(new MyChannelsButton(MultiChannel::Platform::Kick,
+                                                   ui.kickName, ui.kickPage));
 
         layout->addStretch(1);
 
@@ -368,7 +494,12 @@ SelectChannelDialog::SelectChannelDialog(QWidget *parent)
 
         ui.youtubeName = new QLineEdit();
         ui.youtubeName->setPlaceholderText("@handle, channel ID, or URL");
-        layout->addWidget(ui.youtubeName);
+
+        auto *nameLayout = new QHBoxLayout;
+        layout->addLayout(nameLayout);
+        nameLayout->addWidget(ui.youtubeName, 1);
+        nameLayout->addWidget(new MyChannelsButton(
+            MultiChannel::Platform::YouTube, ui.youtubeName, ui.youtubePage));
 
         layout->addStretch(1);
 
@@ -393,9 +524,11 @@ SelectChannelDialog::SelectChannelDialog(QWidget *parent)
 
             auto *header = new QWidget;
             auto *add = new QPushButton("Add");
+            auto *addMine = new QPushButton("Add my channels");
             auto *remove = new QPushButton("Remove");
             auto *headerLayout = new QHBoxLayout(header);
             headerLayout->addWidget(add, 1);
+            headerLayout->addWidget(addMine, 1);
             headerLayout->addWidget(remove, 1);
             layout->addWidget(header);
 
@@ -408,6 +541,34 @@ SelectChannelDialog::SelectChannelDialog(QWidget *parent)
                                  });
                 diag->show();
             });
+            QObject::connect(addMine, &QPushButton::clicked, this, [this] {
+                auto *list = this->ui_.multiView;
+                const int row = list->currentRow();
+                for (const auto &channel : myChannels(*getApp()->getAccounts()))
+                {
+                    addMultiChannelItem(list, channel.spec());
+                }
+                // Channels that are already in the list were selected
+                list->setCurrentRow(row);
+            });
+            const auto updateAddMine = [addMine] {
+                const bool hasChannels =
+                    !myChannels(*getApp()->getAccounts()).empty();
+                addMine->setEnabled(hasChannels);
+                addMine->setToolTip(
+                    hasChannels ? "Add the channels of all accounts you're "
+                                  "logged in with"
+                                : "Log in under Settings -> Accounts to add "
+                                  "your channels");
+            };
+            updateAddMine();
+            auto *accounts = getApp()->getAccounts();
+            this->signalHolder_.managedConnect(accounts->twitch.userListUpdated,
+                                               updateAddMine);
+            this->signalHolder_.managedConnect(accounts->kick.userListUpdated,
+                                               updateAddMine);
+            this->signalHolder_.managedConnect(
+                accounts->youtube.userListUpdated, updateAddMine);
             QObject::connect(remove, &QPushButton::clicked, this, [this] {
                 delete this->ui_.multiView->currentItem();
             });

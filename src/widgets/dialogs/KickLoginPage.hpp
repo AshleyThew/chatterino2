@@ -1,20 +1,21 @@
 #pragma once
 
+#include "widgets/dialogs/OAuthLoginPage.hpp"
+
 #include <QComboBox>
 #include <QFormLayout>
 #include <QLabel>
 #include <QLineEdit>
-#include <QWidget>
 
 namespace chatterino {
 
-class KickLoginPage : public QWidget
+class KickLoginPage : public OAuthLoginPage
 {
 public:
     KickLoginPage();
 
 protected:
-    void paintEvent(QPaintEvent *event) override;
+    QUrl authorizeURL() override;
 
 private:
     struct {
@@ -25,7 +26,8 @@ private:
         QComboBox *methodCombo = nullptr;
     } ui;
 
-    void refreshState() const;
+    void startLogin();
+    void refreshState();
 };
 
 }  // namespace chatterino

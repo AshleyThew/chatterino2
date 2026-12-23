@@ -44,6 +44,12 @@ option(CHATTERINO_ALLOW_PRIVATE_QT_API "Allow uses of Qt's private API - when en
 option(CHATTERINO_SPELLCHECK "Enable spellchecking in Chatterino (requires Hunspell)" OFF)
 set(CHATTERINO_YOUTUBE_CLIENT_ID "" CACHE STRING "Default client ID of the Google OAuth client used to log in to YouTube")
 set(CHATTERINO_YOUTUBE_CLIENT_SECRET "" CACHE STRING "Default client secret of the Google OAuth client used to log in to YouTube")
+# See tools/kick-auth-proxy for how to host the proxy. None of these are secret.
+set(_KICK_DEFAULT_AUTH_PROXY_URL "https://kick-auth-proxy.ashle-thew.workers.dev")
+set(_KICK_DEFAULT_CLIENT_ID "01MAJBXB4T4DRAGN6C9STH74QE")
+set(CHATTERINO_KICK_AUTH_PROXY_URL "${_KICK_DEFAULT_AUTH_PROXY_URL}" CACHE STRING "URL of the proxy that adds the client secret when logging in to Kick")
+set(CHATTERINO_KICK_AUTH_PROXY_NAME "" CACHE STRING "Name of the Kick auth proxy shown to users (default: host of the URL)")
+set(CHATTERINO_KICK_CLIENT_ID "${_KICK_DEFAULT_CLIENT_ID}" CACHE STRING "Client ID of the Kick app used by the Kick auth proxy")
 option(CHATTERINO_NIGHTLY_BUILD "Specifies whether this is a nightly build." OFF)
 
 option(CHATTERINO_SANITIZER_SUPPORT "Attempt to enable Sanitizer support on the test and app targets. Actual sanitizers can then be enabled with the SANITIZE_* options." OFF)
