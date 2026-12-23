@@ -949,6 +949,10 @@ void GeneralPage::initLayout(GeneralPageView &layout)
         });
 
     layout.addNavigationSpacing();
+#ifdef CHATTERINO_DISABLE_UPDATER
+    layout.addTitle("Updates");
+    layout.addDescription("Update checks are disabled in this build.");
+#else
     layout.addTitle("Beta");
     if (Version::instance().isSupportedOS())
     {
@@ -966,6 +970,7 @@ void GeneralPage::initLayout(GeneralPageView &layout)
             "updates, please rebuild Chatterino from sources. Report "
             "issues <a href='https://chatterino.com/link/issues'>here</a>.");
     }
+#endif
 
     layout.addTitle("Browser Integration");
 #ifdef Q_OS_WIN

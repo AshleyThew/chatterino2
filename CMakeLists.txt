@@ -53,7 +53,8 @@ add_feature_info("Chatterino code sanitizer support" CHATTERINO_SANITIZER_SUPPOR
 option(FORCE_LUA_DEFINITIONS_GENERATION "Make sure docs/plugins-meta.lua is generated at build time" OFF)
 option(SKIP_LUA_DEFINITIONS_GENERATION "Skip docs/plugin-meta.lua generation" OFF)
 
-option(CHATTERINO_UPDATER "Enable update checks" ON)
+# Off in this fork: the updater would install upstream Chatterino over it
+option(CHATTERINO_UPDATER "Enable update checks" OFF)
 mark_as_advanced(CHATTERINO_UPDATER)
 
 set(CHATTERINO_EXTRA_BUILD_STRING "" CACHE STRING "Provide an extra string to show in the about page under the Chatterino version. This string allows the use of Qt's HTML subset.")

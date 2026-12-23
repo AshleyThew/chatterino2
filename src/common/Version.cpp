@@ -18,7 +18,7 @@ Version::Version()
     , dateOfBuild_(QStringLiteral(CHATTERINO_CMAKE_GEN_DATE))
     , isNightly_(CHATTERINO_NIGHTLY_BUILD == 1)
 {
-    this->fullVersion_ = "Chatterino 7TV ";
+    this->fullVersion_ = "Chatterino Multichat ";
     if (this->isNightly())
     {
         this->fullVersion_ += "Nightly ";
@@ -134,13 +134,13 @@ bool Version::isNightly() const
 
 void Version::generateBuildString()
 {
-    // e.g. Chatterino 2.3.5 or Chatterino Nightly 2.3.5
-    auto s = this->fullVersion();
+    // e.g. Chatterino Multichat 2.5.6 (based on Chatterino 7TV)
+    auto s = this->fullVersion() + " (based on Chatterino 7TV)";
 
     // Add commit information
     s +=
         QString(
-            R"( (commit <a href="https://github.com/SevenTV/chatterino7/commit/%1">%1</a>)")
+            R"( (commit <a href="https://github.com/AshleyThew/chatterino2/commit/%1">%1</a>)")
             .arg(this->commitHash());
     if (this->isModified())
     {
