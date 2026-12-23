@@ -172,6 +172,7 @@ HttpServer::HttpServer(uint16_t port, QObject *parent)
     , handler_(defaultHandler)
 {
     auto *tcpServer = new QTcpServer(this);
+    this->tcpServer_ = tcpServer;
     tcpServer->listen(QHostAddress::LocalHost, port);
 
     QObject::connect(tcpServer, &QTcpServer::newConnection, this,
@@ -195,6 +196,11 @@ void HttpServer::setHandler(HandlerCb handler)
 const HttpServer::HandlerCb &HttpServer::handler() const
 {
     return this->handler_;
+}
+
+uint16_t HttpServer::port() const
+{
+    return this->tcpServer_->serverPort();
 }
 
 }  // namespace chatterino

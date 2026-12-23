@@ -11,9 +11,12 @@
 #include "providers/twitch/TwitchChannel.hpp"
 #include "singletons/Settings.hpp"
 #include "util/Helpers.hpp"
+#include "util/MultiChannel.hpp"
 #include "widgets/splits/InputCompletionItem.hpp"
 
 #include <algorithm>
+#include <unordered_set>
+#include <utility>
 
 namespace chatterino::completion {
 
@@ -62,6 +65,26 @@ void UserSource::addToStringList(QStringList &list, size_t maxCount,
 
 void UserSource::initializeFromChannel(const Channel *channel)
 {
+    if (const auto *mc = dynamic_cast<const MultiChannel *>(channel))
+    {
+        std::vector<UserItem> merged;
+        std::unordered_set<QString> seen;
+        for (const auto &child : mc->completionChannels())
+        {
+            this->items_.clear();
+            this->initializeFromChannel(child.get());
+            for (auto &item : this->items_)
+            {
+                if (seen.insert(item.first).second)
+                {
+                    merged.emplace_back(std::move(item));
+                }
+            }
+        }
+        this->items_ = std::move(merged);
+        return;
+    }
+
     if (channel->getType() == Channel::Type::TwitchWhispers)
     {
         const auto currentUser = getApp()->getAccounts()->twitch.getCurrent();
@@ -81,7 +104,9 @@ void UserSource::initializeFromChannel(const Channel *channel)
 
     this->items_ = cc->accessChatters()->all();
 
-    if (getSettings()->alwaysIncludeBroadcasterInUserCompletions)
+    // The names of YouTube channels can't be used to mention them
+    if (getSettings()->alwaysIncludeBroadcasterInUserCompletions &&
+        !channel->isYouTubeChannel())
     {
         auto it =
             std::ranges::find_if(this->items_, [channel](const UserItem &user) {

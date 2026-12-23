@@ -20,15 +20,18 @@
 #include "providers/emoji/Emojis.hpp"
 #include "providers/ffz/FfzEmotes.hpp"
 #include "providers/kick/KickAccount.hpp"
+#include "providers/kick/KickChannel.hpp"
 #include "providers/kick/KickChatServer.hpp"
 #include "providers/seventv/SeventvEmotes.hpp"
 #include "providers/seventv/SeventvPersonalEmotes.hpp"
 #include "providers/twitch/TwitchAccount.hpp"
 #include "providers/twitch/TwitchChannel.hpp"
+#include "providers/youtube/YouTubeChannel.hpp"
 #include "singletons/Settings.hpp"
 #include "singletons/Theme.hpp"
 #include "singletons/WindowManager.hpp"
 #include "util/Helpers.hpp"
+#include "util/MultiChannel.hpp"
 #include "util/QStringHash.hpp"
 #include "widgets/helper/ChannelView.hpp"
 #include "widgets/Notebook.hpp"
@@ -42,6 +45,7 @@
 #include <QTabWidget>
 
 #include <algorithm>
+#include <unordered_set>
 #include <utility>
 
 using namespace Qt::Literals;
@@ -229,7 +233,55 @@ void addEmotes(Channel &channel, auto &&emotes, const QString &title)
                        MessageContext::Original);
 }
 
-void addTwitchEmoteSets(const std::shared_ptr<const EmoteMap> &local,
+/// Adds sections of emotes from one or more target channels while making sure
+/// an emote name is only added for the first target that has it.
+class TargetEmotes
+{
+public:
+    /// Emotes added after calling this belong to the next target
+    void nextTarget()
+    {
+        this->previous_.merge(this->current_);
+        this->current_.clear();
+    }
+
+    void add(Channel &channel, const EmoteMap &emotes, const QString &title)
+    {
+        for (const auto &[name, _emote] : emotes)
+        {
+            this->current_.insert(name.string);
+        }
+
+        if (this->previous_.empty())
+        {
+            // First target
+            addEmotes(channel, emotes, title);
+            return;
+        }
+
+        EmoteMap remaining;
+        for (const auto &it : emotes)
+        {
+            if (!this->previous_.contains(it.first.string))
+            {
+                remaining.insert(it);
+            }
+        }
+        if (!remaining.empty())
+        {
+            addEmotes(channel, remaining, title);
+        }
+    }
+
+private:
+    /// Names of emotes from targets before the current one
+    std::unordered_set<QString> previous_;
+    /// Names of emotes from the current target
+    std::unordered_set<QString> current_;
+};
+
+void addTwitchEmoteSets(TargetEmotes &target,
+                        const std::shared_ptr<const EmoteMap> &local,
                         const std::shared_ptr<const TwitchEmoteSetMap> &sets,
                         Channel &globalChannel, Channel &subChannel,
                         const QString &currentChannelID,
@@ -237,7 +289,7 @@ void addTwitchEmoteSets(const std::shared_ptr<const EmoteMap> &local,
 {
     if (!local->empty())
     {
-        addEmotes(subChannel, *local, channelName % u" (Follower)");
+        target.add(subChannel, *local, channelName % u" (Follower)");
     }
 
     std::vector<
@@ -249,7 +301,7 @@ void addTwitchEmoteSets(const std::shared_ptr<const EmoteMap> &local,
         if (set.owner->id == currentChannelID)
         {
             // Put current channel emotes at the top
-            addEmotes(subChannel, set.emotes, set.title());
+            target.add(subChannel, set.emotes, set.title());
         }
         else
         {
@@ -263,8 +315,8 @@ void addTwitchEmoteSets(const std::shared_ptr<const EmoteMap> &local,
 
     for (const auto &[title, set] : sortedSets)
     {
-        addEmotes(set.get().isSubLike ? subChannel : globalChannel,
-                  set.get().emotes, title);
+        target.add(set.get().isSubLike ? subChannel : globalChannel,
+                   set.get().emotes, title);
     }
 }
 
@@ -705,8 +757,15 @@ void EmotePopup::loadChannel(ChannelPtr channel)
     BenchmarkGuard guard("loadChannel");
 
     this->channel_ = std::move(channel);
-    this->twitchChannel_ = dynamic_cast<TwitchChannel *>(this->channel_.get());
-    this->kickChannel_ = dynamic_cast<KickChannel *>(this->channel_.get());
+    if (const auto *mc =
+            dynamic_cast<const MultiChannel *>(this->channel_.get()))
+    {
+        this->targets_ = mc->completionChannels();
+    }
+    else
+    {
+        this->targets_ = {this->channel_};
+    }
 
     this->setWindowTitle("Emotes in #" + this->channel_->getName());
 
@@ -722,6 +781,12 @@ void EmotePopup::loadChannel(ChannelPtr channel)
         std::make_shared<Channel>("", Channel::Type::None));
 
     this->reloadEmotes();
+
+    if (!this->search_->text().isEmpty())
+    {
+        // The channel might've changed while the user is searching
+        this->filterEmotes(this->search_->text());
+    }
 }
 
 void EmotePopup::addFavouriteEmoji(const QString &shortCode)
@@ -881,60 +946,91 @@ void EmotePopup::reloadEmotes()
     globalChannel->clearMessages();
     channelChannel->clearMessages();
 
-    if (this->twitchChannel_)
+    TargetEmotes targetEmotes;
+    for (const auto &target : this->targets_)
     {
-        // twitch
-        addTwitchEmoteSets(
-            twitchChannel_->localTwitchEmotes(),
-            *getApp()->getAccounts()->twitch.getCurrent()->accessEmoteSets(),
-            *globalChannel, *subChannel, twitchChannel_->roomId(),
-            twitchChannel_->getName());
+        targetEmotes.nextTarget();
 
-        // channel
-        if (getSettings()->enableBTTVChannelEmotes)
+        if (auto *twitchChannel = dynamic_cast<TwitchChannel *>(target.get()))
         {
-            addEmotes(*channelChannel, *this->twitchChannel_->bttvEmotes(),
-                      "BetterTTV");
-        }
-        if (getSettings()->enableFFZChannelEmotes)
-        {
-            addEmotes(*channelChannel, *this->twitchChannel_->ffzEmotes(),
-                      "FrankerFaceZ");
-        }
-        if (getSettings()->enableSevenTVChannelEmotes)
-        {
-            addEmotes(*channelChannel, *this->twitchChannel_->seventvEmotes(),
-                      "7TV");
-        }
+            // twitch
+            addTwitchEmoteSets(targetEmotes, twitchChannel->localTwitchEmotes(),
+                               *getApp()
+                                    ->getAccounts()
+                                    ->twitch.getCurrent()
+                                    ->accessEmoteSets(),
+                               *globalChannel, *subChannel,
+                               twitchChannel->roomId(),
+                               twitchChannel->getName());
 
-        // personal
-        for (const auto &map :
-             getApp()->getSeventvPersonalEmotes()->getEmoteSetsForTwitchUser(
-                 getApp()->getAccounts()->twitch.getCurrent()->getUserId()))
-        {
-            addEmotes(*subChannel, *map, "7TV (Personal)");
-        }
-    }
-    if (this->kickChannel_)
-    {
-        // Kick
-        addEmotes(*globalChannel,
-                  *getApp()->getKickChatServer()->globalEmotes(), "Kick");
+            // channel
+            if (getSettings()->enableBTTVChannelEmotes)
+            {
+                targetEmotes.add(*channelChannel, *twitchChannel->bttvEmotes(),
+                                 "BetterTTV");
+            }
+            if (getSettings()->enableFFZChannelEmotes)
+            {
+                targetEmotes.add(*channelChannel, *twitchChannel->ffzEmotes(),
+                                 "FrankerFaceZ");
+            }
+            if (getSettings()->enableSevenTVChannelEmotes)
+            {
+                targetEmotes.add(*channelChannel,
+                                 *twitchChannel->seventvEmotes(), "7TV");
+            }
 
-        // channel
-        if (Settings::instance().enableSevenTVChannelEmotes)
-        {
-            addEmotes(*channelChannel, *this->kickChannel_->seventvEmotes(),
-                      "7TV");
+            // personal
+            for (const auto &map :
+                 getApp()
+                     ->getSeventvPersonalEmotes()
+                     ->getEmoteSetsForTwitchUser(getApp()
+                                                     ->getAccounts()
+                                                     ->twitch.getCurrent()
+                                                     ->getUserId()))
+            {
+                targetEmotes.add(*subChannel, *map, "7TV (Personal)");
+            }
         }
-
-        // personal
-        const auto personalEmotes =
-            getApp()->getSeventvPersonalEmotes()->getEmoteSetsForKickUser(
-                getApp()->getAccounts()->kick.current()->userID());
-        for (const auto &map : personalEmotes)
+        else if (auto *kickChannel = dynamic_cast<KickChannel *>(target.get()))
         {
-            addEmotes(*subChannel, *map, "7TV (Personal)");
+            // Kick
+            targetEmotes.add(*globalChannel,
+                             *getApp()->getKickChatServer()->globalEmotes(),
+                             "Kick");
+
+            // channel
+            if (Settings::instance().enableSevenTVChannelEmotes)
+            {
+                targetEmotes.add(*channelChannel, *kickChannel->seventvEmotes(),
+                                 "7TV");
+            }
+
+            // personal
+            const auto personalEmotes =
+                getApp()->getSeventvPersonalEmotes()->getEmoteSetsForKickUser(
+                    getApp()->getAccounts()->kick.current()->userID());
+            for (const auto &map : personalEmotes)
+            {
+                targetEmotes.add(*subChannel, *map, "7TV (Personal)");
+            }
+        }
+        else if (auto *youtubeChannel =
+                     dynamic_cast<YouTubeChannel *>(target.get()))
+        {
+            // YouTube
+            targetEmotes.add(*channelChannel, *youtubeChannel->youtubeEmotes(),
+                             "YouTube (seen in chat)");
+            if (getSettings()->enableBTTVChannelEmotes)
+            {
+                targetEmotes.add(*channelChannel, *youtubeChannel->bttvEmotes(),
+                                 "BetterTTV");
+            }
+            if (getSettings()->enableSevenTVChannelEmotes)
+            {
+                targetEmotes.add(*channelChannel,
+                                 *youtubeChannel->seventvEmotes(), "7TV");
+            }
         }
     }
     // global
@@ -1011,33 +1107,53 @@ void EmotePopup::filterTwitchEmotes(std::shared_ptr<Channel> searchChannel,
                                     const QString &searchWord,
                                     const QStringList &tags)
 {
-    if (this->twitchChannel_)
+    // Emotes provided by the platforms
+    TargetEmotes platformEmotes;
+    for (const auto &target : this->targets_)
     {
-        auto local = filterEmoteMap(searchWord, tags,
-                                    *this->twitchChannel_->localTwitchEmotes());
-        if (!local.empty())
-        {
-            addEmotes(*searchChannel, local,
-                      this->twitchChannel_->getName() % u" (Follower)");
-        }
+        platformEmotes.nextTarget();
 
-        for (const auto &[_id, set] :
-             **getApp()->getAccounts()->twitch.getCurrent()->accessEmoteSets())
+        if (auto *twitchChannel = dynamic_cast<TwitchChannel *>(target.get()))
         {
-            auto filtered = filterEmoteMap(searchWord, tags, set.emotes);
-            if (!filtered.empty())
+            auto local = filterEmoteMap(searchWord, tags,
+                                        *twitchChannel->localTwitchEmotes());
+            if (!local.empty())
             {
-                addEmotes(*searchChannel, std::move(filtered), set.title());
+                platformEmotes.add(*searchChannel, local,
+                                   twitchChannel->getName() % u" (Follower)");
+            }
+
+            for (const auto &[_id, set] : **getApp()
+                                                ->getAccounts()
+                                                ->twitch.getCurrent()
+                                                ->accessEmoteSets())
+            {
+                auto filtered = filterEmoteMap(searchWord, tags, set.emotes);
+                if (!filtered.empty())
+                {
+                    platformEmotes.add(*searchChannel, filtered, set.title());
+                }
             }
         }
-    }
-    if (this->kickChannel_)
-    {
-        auto globalEmotes = filterEmoteMap(
-            searchWord, tags, *getApp()->getKickChatServer()->globalEmotes());
-        if (!globalEmotes.empty())
+        else if (dynamic_cast<KickChannel *>(target.get()))
         {
-            addEmotes(*searchChannel, std::move(globalEmotes), "Kick");
+            auto globalEmotes = filterEmoteMap(
+                searchWord, tags,
+                *getApp()->getKickChatServer()->globalEmotes());
+            if (!globalEmotes.empty())
+            {
+                platformEmotes.add(*searchChannel, globalEmotes, "Kick");
+            }
+        }
+        else if (auto *youtubeChannel =
+                     dynamic_cast<YouTubeChannel *>(target.get()))
+        {
+            auto emotes = filterEmoteMap(searchWord, tags,
+                                         *youtubeChannel->youtubeEmotes());
+            if (!emotes.empty())
+            {
+                platformEmotes.add(*searchChannel, emotes, "YouTube");
+            }
         }
     }
 
@@ -1062,65 +1178,53 @@ void EmotePopup::filterTwitchEmotes(std::shared_ptr<Channel> searchChannel,
         addEmotes(*searchChannel, seventvGlobalEmotes, "7TV (Global)");
     }
 
-    if (this->kickChannel_)
-    {
-        auto seventvChannelEmotes = filterEmoteMap(
-            searchWord, tags, *this->kickChannel_->seventvEmotes());
-
-        if (!seventvChannelEmotes.empty())
+    // Third-party emotes for the channel and user
+    TargetEmotes channelEmotes;
+    const auto addFiltered = [&](const EmoteMap &emotes, const QString &title) {
+        auto filtered = filterEmoteMap(searchWord, tags, emotes);
+        if (!filtered.empty())
         {
-            addEmotes(*searchChannel, seventvChannelEmotes, "7TV (Channel)");
+            channelEmotes.add(*searchChannel, filtered, title);
         }
+    };
+    for (const auto &target : this->targets_)
+    {
+        channelEmotes.nextTarget();
 
-        const auto personalEmotes =
-            getApp()->getSeventvPersonalEmotes()->getEmoteSetsForKickUser(
-                getApp()->getAccounts()->kick.current()->userID());
-        for (const auto &map : personalEmotes)
+        if (auto *twitchChannel = dynamic_cast<TwitchChannel *>(target.get()))
         {
-            auto seventvPersonalEmotes = filterEmoteMap(searchWord, tags, *map);
-            if (!seventvPersonalEmotes.empty())
+            addFiltered(*twitchChannel->bttvEmotes(), "BetterTTV (Channel)");
+            addFiltered(*twitchChannel->ffzEmotes(), "FrankerFaceZ (Channel)");
+            addFiltered(*twitchChannel->seventvEmotes(), "7TV (Channel)");
+
+            for (const auto &map :
+                 getApp()
+                     ->getSeventvPersonalEmotes()
+                     ->getEmoteSetsForTwitchUser(getApp()
+                                                     ->getAccounts()
+                                                     ->twitch.getCurrent()
+                                                     ->getUserId()))
             {
-                addEmotes(*searchChannel, seventvPersonalEmotes,
-                          "SevenTV (Personal)");
+                addFiltered(*map, "SevenTV (Personal)");
             }
         }
-    }
-
-    if (this->twitchChannel_ == nullptr)
-    {
-        return;
-    }
-
-    auto bttvChannelEmotes =
-        filterEmoteMap(searchWord, tags, *this->twitchChannel_->bttvEmotes());
-    auto ffzChannelEmotes =
-        filterEmoteMap(searchWord, tags, *this->twitchChannel_->ffzEmotes());
-    auto seventvChannelEmotes = filterEmoteMap(
-        searchWord, tags, *this->twitchChannel_->seventvEmotes());
-
-    // channel
-    if (!bttvChannelEmotes.empty())
-    {
-        addEmotes(*searchChannel, bttvChannelEmotes, "BetterTTV (Channel)");
-    }
-    if (!ffzChannelEmotes.empty())
-    {
-        addEmotes(*searchChannel, ffzChannelEmotes, "FrankerFaceZ (Channel)");
-    }
-    if (!seventvChannelEmotes.empty())
-    {
-        addEmotes(*searchChannel, seventvChannelEmotes, "7TV (Channel)");
-    }
-
-    for (const auto &map :
-         getApp()->getSeventvPersonalEmotes()->getEmoteSetsForTwitchUser(
-             getApp()->getAccounts()->twitch.getCurrent()->getUserId()))
-    {
-        auto seventvPersonalEmotes = filterEmoteMap(searchWord, tags, *map);
-        if (!seventvPersonalEmotes.empty())
+        else if (auto *kickChannel = dynamic_cast<KickChannel *>(target.get()))
         {
-            addEmotes(*searchChannel, seventvPersonalEmotes,
-                      "SevenTV (Personal)");
+            addFiltered(*kickChannel->seventvEmotes(), "7TV (Channel)");
+
+            const auto personalEmotes =
+                getApp()->getSeventvPersonalEmotes()->getEmoteSetsForKickUser(
+                    getApp()->getAccounts()->kick.current()->userID());
+            for (const auto &map : personalEmotes)
+            {
+                addFiltered(*map, "SevenTV (Personal)");
+            }
+        }
+        else if (auto *youtubeChannel =
+                     dynamic_cast<YouTubeChannel *>(target.get()))
+        {
+            addFiltered(*youtubeChannel->bttvEmotes(), "BetterTTV (Channel)");
+            addFiltered(*youtubeChannel->seventvEmotes(), "7TV (Channel)");
         }
     }
 }
@@ -1140,7 +1244,8 @@ void EmotePopup::filterEmotes(const QString &searchText)
     auto [searchWord, tags] = getSearchWordAndTags(searchText);
 
     // true in special channels like /mentions
-    if (this->channel_->isTwitchOrKickChannel())
+    if (this->channel_->isTwitchKickOrYouTubeChannel() ||
+        this->channel_->getType() == Channel::Type::Multi)
     {
         this->filterTwitchEmotes(searchChannel, searchWord, tags);
     }
@@ -1172,9 +1277,15 @@ void EmotePopup::filterEmotes(const QString &searchText)
 
 std::optional<EmotePtr> EmotePopup::findEmote(const EmoteName &name)
 {
-    if (this->twitchChannel_)
+    for (const auto &target : this->targets_)
     {
-        auto emotesToTry = this->twitchChannel_->localTwitchEmotes();
+        auto *twitchChannel = dynamic_cast<TwitchChannel *>(target.get());
+        if (!twitchChannel)
+        {
+            continue;
+        }
+
+        auto emotesToTry = twitchChannel->localTwitchEmotes();
 
         auto emote = findEmoteByName(name, *emotesToTry);
         if (emote)
@@ -1191,7 +1302,7 @@ std::optional<EmotePtr> EmotePopup::findEmote(const EmoteName &name)
         // would send the Emote to. This gives the user a chance to see what
         // Emote would the other chatters see in their own chats.
         //
-        auto currentChannelID = this->twitchChannel_->roomId();
+        auto currentChannelID = twitchChannel->roomId();
         auto currentChannelIt = std::ranges::find_if(
             *twitchEmotes, [currentChannelID](const auto &it) {
                 return it.second.owner->id == currentChannelID;
@@ -1215,19 +1326,19 @@ std::optional<EmotePtr> EmotePopup::findEmote(const EmoteName &name)
             }
         }
 
-        emote = this->twitchChannel_->ffzEmote(name);
+        emote = twitchChannel->ffzEmote(name);
         if (emote)
         {
             return emote;
         }
 
-        emote = this->twitchChannel_->bttvEmote(name);
+        emote = twitchChannel->bttvEmote(name);
         if (emote)
         {
             return emote;
         }
 
-        emote = this->twitchChannel_->seventvEmote(name);
+        emote = twitchChannel->seventvEmote(name);
         if (emote)
         {
             return emote;

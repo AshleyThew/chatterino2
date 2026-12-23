@@ -611,6 +611,25 @@ set(SOURCE_FILES
         providers/twitch/api/Helix.cpp
         providers/twitch/api/Helix.hpp
 
+        providers/youtube/YouTubeAccount.cpp
+        providers/youtube/YouTubeAccount.hpp
+        providers/youtube/YouTubeAccountManager.cpp
+        providers/youtube/YouTubeAccountManager.hpp
+        providers/youtube/YouTubeApi.cpp
+        providers/youtube/YouTubeApi.hpp
+        providers/youtube/YouTubeBadges.cpp
+        providers/youtube/YouTubeBadges.hpp
+        providers/youtube/YouTubeChannel.cpp
+        providers/youtube/YouTubeChannel.hpp
+        providers/youtube/YouTubeChatServer.cpp
+        providers/youtube/YouTubeChatServer.hpp
+        providers/youtube/YouTubeCredentials.cpp
+        providers/youtube/YouTubeCredentials.hpp
+        providers/youtube/YouTubeMessageBuilder.cpp
+        providers/youtube/YouTubeMessageBuilder.hpp
+        providers/youtube/YouTubeParser.cpp
+        providers/youtube/YouTubeParser.hpp
+
         singletons/CrashHandler.cpp
         singletons/CrashHandler.hpp
         singletons/FileLogger.cpp
@@ -828,6 +847,8 @@ set(SOURCE_FILES
 
         widgets/dialogs/KickLoginPage.cpp
         widgets/dialogs/KickLoginPage.hpp
+        widgets/dialogs/YouTubeLoginPage.cpp
+        widgets/dialogs/YouTubeLoginPage.hpp
         widgets/dialogs/LastRunCrashDialog.cpp
         widgets/dialogs/LastRunCrashDialog.hpp
         widgets/dialogs/LoginDialog.cpp
@@ -894,6 +915,8 @@ set(SOURCE_FILES
         widgets/helper/InvisibleSizeGrip.hpp
         widgets/helper/KickAccountSwitchWidget.cpp
         widgets/helper/KickAccountSwitchWidget.hpp
+        widgets/helper/YouTubeAccountSwitchWidget.cpp
+        widgets/helper/YouTubeAccountSwitchWidget.hpp
         widgets/helper/LiveIndicator.cpp
         widgets/helper/LiveIndicator.hpp
         widgets/helper/MessageView.cpp
@@ -983,6 +1006,8 @@ set(SOURCE_FILES
         widgets/splits/InputCompletionPopup.hpp
         widgets/splits/InputHighlighter.cpp
         widgets/splits/InputHighlighter.hpp
+        widgets/splits/SendTargetButton.cpp
+        widgets/splits/SendTargetButton.hpp
         widgets/splits/Split.cpp
         widgets/splits/Split.hpp
         widgets/splits/SplitBanner.cpp
@@ -1313,6 +1338,15 @@ set_target_properties(${LIBRARY_PROJECT}
     AUTOMOC ON
     AUTORCC ON
     AUTOUIC ON
+    )
+
+# The OAuth client is only used in this file. Avoid recompilations and don't leak
+# it to other files.
+set_source_files_properties(providers/youtube/YouTubeCredentials.cpp
+    PROPERTIES
+    COMPILE_DEFINITIONS
+    "CHATTERINO_YOUTUBE_CLIENT_ID=\"${CHATTERINO_YOUTUBE_CLIENT_ID}\";CHATTERINO_YOUTUBE_CLIENT_SECRET=\"${CHATTERINO_YOUTUBE_CLIENT_SECRET}\""
+    SKIP_PRECOMPILE_HEADERS ON
     )
 
 # The version project has definitions about the build.

@@ -72,6 +72,7 @@ struct SplitDescriptor {
 
     MultiChannelIndicatorMode mcIndicator = MultiChannelIndicatorMode::None;
     uint32_t mcIndex = 0;
+    bool mcSendToAll = false;
 
     static SplitDescriptor loadFromJSON(const QJsonObject &root);
 

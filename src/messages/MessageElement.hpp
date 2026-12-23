@@ -178,6 +178,9 @@ enum class MessageElementFlag : int64_t {
     /// from the message's.
     PlatformBadgeIfUnselected = (1LL << 52),
 
+    /// `Username` but the username comes from YouTube
+    YouTubeUsername = (1LL << 53),
+
     Default = Timestamp | Badges | Username | BitsStatic | EmoteImage |
         BitsAmount | Text | AlwaysShow,
 };

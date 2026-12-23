@@ -18,14 +18,16 @@ class Channel;
 using ChannelPtr = std::shared_ptr<Channel>;
 class ChannelView;
 class Notebook;
-class TwitchChannel;
-class KickChannel;
 
 class EmotePopup : public BasePopup
 {
 public:
     EmotePopup(QWidget *parent = nullptr);
 
+    /// @brief Shows the emotes available in @a channel
+    ///
+    /// If this is a MultiChannel, the emotes of all channels a message would be
+    /// sent to are shown (without duplicates).
     void loadChannel(ChannelPtr channel);
 
     void closeEvent(QCloseEvent *event) override;
@@ -50,8 +52,9 @@ private:
     ChannelView *searchView_{};
 
     ChannelPtr channel_;
-    TwitchChannel *twitchChannel_{};
-    KickChannel *kickChannel_{};
+    /// The channels to show emotes from. This is only #channel_ unless it's a
+    /// MultiChannel.
+    std::vector<ChannelPtr> targets_;
 
     QLineEdit *search_;
     Notebook *notebook_;

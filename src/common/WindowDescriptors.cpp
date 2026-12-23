@@ -9,6 +9,7 @@
 #include "debug/AssertInGuiThread.hpp"
 #include "providers/kick/KickChatServer.hpp"
 #include "providers/twitch/TwitchIrcServer.hpp"
+#include "providers/youtube/YouTubeChatServer.hpp"
 #include "util/Backup.hpp"
 #include "util/MultiChannel.hpp"
 #include "util/QMagicEnumTagged.hpp"
@@ -143,6 +144,7 @@ SplitDescriptor SplitDescriptor::loadFromJSON(const QJsonObject &root)
             qmagicenum::enumCast<MultiChannelIndicatorMode>(modeStr).value_or(
                 MultiChannelIndicatorMode::PlatformBadgeIfUnselected);
         descriptor.mcIndex = static_cast<uint32_t>(data["activeIndex"].toInt());
+        descriptor.mcSendToAll = data["sendToAll"].toBool(false);
     }
 
     return descriptor;
@@ -177,6 +179,7 @@ QJsonObject SplitDescriptor::toJson() const
         data.insert("indicatorMode",
                     qmagicenum::enumNameString(this->mcIndicator));
         data.insert("activeIndex", static_cast<int32_t>(this->mcIndex));
+        data.insert("sendToAll", this->mcSendToAll);
     }
     obj.insert("data", data);
 
@@ -224,6 +227,9 @@ IndirectChannel SplitDescriptor::decodeChannel() const
                                         .userID = this->kickUserID,
                                         .channelID = this->kickChannelID,
                                     });
+        case Channel::Type::YouTube:
+            return getApp()->getYouTubeChatServer()->getOrCreate(
+                this->channelName_);
         case Channel::Type::Multi: {
             QVarLengthArray<MultiChannel::Spec, 4> specs;
             for (const auto &child : this->children)
@@ -236,6 +242,7 @@ IndirectChannel SplitDescriptor::decodeChannel() const
             }
             auto ptr = std::make_shared<MultiChannel>(specs, this->mcIndicator);
             ptr->setActiveChannelIndex(this->mcIndex);
+            ptr->setSendToAll(this->mcSendToAll);
             return {std::move(ptr)};
         }
         case Channel::Type::None:
@@ -254,6 +261,7 @@ void SplitDescriptor::setChannel(const IndirectChannel &chan)
     {
         case Channel::Type::Twitch:
         case Channel::Type::Misc:
+        case Channel::Type::YouTube:
             this->channelName_ = chan.get()->getName();
             break;
 
@@ -280,6 +288,7 @@ void SplitDescriptor::setChannel(const IndirectChannel &chan)
                 }
                 this->mcIndicator = mc->indicatorMode();
                 this->mcIndex = mc->activeChannelIndex();
+                this->mcSendToAll = mc->sendToAll();
             }
         }
         break;

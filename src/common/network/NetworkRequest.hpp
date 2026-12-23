@@ -79,6 +79,9 @@ public:
      * `QNetworkRequest`'s defaults are used by default (Qt 5: no-follow, Qt 6: follow).
      */
     NetworkRequest followRedirects(bool on) &&;
+    /// Don't use or modify the shared cookies. Without this, a `Cookie` header
+    /// is replaced if there are any cookies for the URL.
+    NetworkRequest ignoreSharedCookies() &&;
     NetworkRequest json(const QJsonObject &root) &&;
     NetworkRequest json(const QJsonArray &root) &&;
     NetworkRequest json(const QJsonDocument &document) &&;

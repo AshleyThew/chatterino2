@@ -12,6 +12,7 @@
 #include "widgets/dialogs/SettingsDialog.hpp"
 #include "widgets/helper/KickAccountSwitchWidget.hpp"
 #include "widgets/helper/MicroNotebook.hpp"
+#include "widgets/helper/YouTubeAccountSwitchWidget.hpp"
 
 #include <QLayout>
 #include <QPainter>
@@ -41,9 +42,12 @@ AccountSwitchPopup::AccountSwitchPopup(QWidget *parent)
     this->ui_.accountSwitchWidget->setFocusPolicy(Qt::NoFocus);
     this->ui_.kickAccountSwitcher = new KickAccountSwitchWidget(this);
     this->ui_.kickAccountSwitcher->setFocusPolicy(Qt::NoFocus);
+    this->ui_.youtubeAccountSwitcher = new YouTubeAccountSwitchWidget(this);
+    this->ui_.youtubeAccountSwitcher->setFocusPolicy(Qt::NoFocus);
 
     auto updateNotebook = [this, notebook] {
-        if (getApp()->getAccounts()->kick.accounts.empty())
+        if (getApp()->getAccounts()->kick.accounts.empty() &&
+            getApp()->getAccounts()->youtube.accounts.empty())
         {
             notebook->setShowHeader(false);
             notebook->select(this->ui_.accountSwitchWidget);
@@ -56,9 +60,13 @@ AccountSwitchPopup::AccountSwitchPopup(QWidget *parent)
     updateNotebook();
     this->signalHolder_.addConnection(
         getApp()->getAccounts()->kick.userListUpdated.connect(updateNotebook));
+    this->signalHolder_.addConnection(
+        getApp()->getAccounts()->youtube.userListUpdated.connect(
+            updateNotebook));
 
     notebook->addPage(this->ui_.accountSwitchWidget, "Twitch");
     notebook->addPage(this->ui_.kickAccountSwitcher, "Kick");
+    notebook->addPage(this->ui_.youtubeAccountSwitcher, "YouTube");
     QVBoxLayout *vbox = new QVBoxLayout(this);
     vbox->addWidget(notebook);
 
@@ -125,6 +133,7 @@ void AccountSwitchPopup::refresh()
 {
     this->ui_.accountSwitchWidget->refresh();
     this->ui_.kickAccountSwitcher->refresh();
+    this->ui_.youtubeAccountSwitcher->refresh();
 }
 
 void AccountSwitchPopup::paintEvent(QPaintEvent *)

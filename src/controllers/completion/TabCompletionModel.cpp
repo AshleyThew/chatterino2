@@ -79,7 +79,9 @@ std::optional<TabCompletionModel::SourceKind>
     TabCompletionModel::deduceSourceKind(const QString &query,
                                          bool isFirstWord) const
 {
-    if (query.length() < 2 || !this->channel_.isTwitchOrKickChannel())
+    if (query.length() < 2 ||
+        (!this->channel_.isTwitchKickOrYouTubeChannel() &&
+         this->channel_.getType() != Channel::Type::Multi))
     {
         return std::nullopt;
     }

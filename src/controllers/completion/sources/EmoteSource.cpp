@@ -19,7 +19,13 @@
 #include "providers/twitch/TwitchAccount.hpp"
 #include "providers/twitch/TwitchChannel.hpp"
 #include "providers/twitch/TwitchIrcServer.hpp"
+#include "providers/youtube/YouTubeChannel.hpp"
+#include "util/MultiChannel.hpp"
 #include "widgets/splits/InputCompletionItem.hpp"
+
+#include <algorithm>
+#include <unordered_set>
+#include <utility>
 
 namespace chatterino::completion {
 
@@ -96,6 +102,30 @@ void EmoteSource::addToStringList(QStringList &list, size_t maxCount,
 
 void EmoteSource::initializeFromChannel(const Channel *channel)
 {
+    if (const auto *mc = dynamic_cast<const MultiChannel *>(channel))
+    {
+        std::vector<EmoteItem> merged;
+        std::unordered_set<QString> seen;
+        for (const auto &child : mc->completionChannels())
+        {
+            this->initializeFromChannel(child.get());
+            for (auto &item : this->items_)
+            {
+                // The first channel with an emote of this name wins
+                if (seen.insert(item.tabCompletionName).second)
+                {
+                    merged.emplace_back(std::move(item));
+                }
+            }
+        }
+        // Every channel adds emojis at the end, so keep it that way
+        std::ranges::stable_partition(merged, [](const EmoteItem &item) {
+            return !item.isEmoji;
+        });
+        this->items_ = std::move(merged);
+        return;
+    }
+
     auto *app = getApp();
 
     std::vector<EmoteItem> emotes;
@@ -152,7 +182,15 @@ void EmoteSource::initializeFromChannel(const Channel *channel)
                   "Kick Emote");
     }
 
-    if (channel->isTwitchOrKickChannel())
+    const auto *youtubeChannel = dynamic_cast<const YouTubeChannel *>(channel);
+    if (youtubeChannel)
+    {
+        addEmotes(emotes, *youtubeChannel->youtubeEmotes(), "YouTube Emoji");
+        addEmotes(emotes, *youtubeChannel->bttvEmotes(), "Channel BetterTTV");
+        addEmotes(emotes, *youtubeChannel->seventvEmotes(), "Channel 7TV");
+    }
+
+    if (channel->isTwitchKickOrYouTubeChannel())
     {
         if (auto bttvG = app->getBttvEmotes()->emotes())
         {

@@ -166,6 +166,11 @@ Message::ReplyStatus Message::isReplyable() const
         // no replies can happen
         return ReplyStatus::NotReplyable;
     }
+    if (this->platform == MessagePlatform::YouTube)
+    {
+        // YouTube doesn't have replies
+        return ReplyStatus::NotReplyable;
+    }
 
     constexpr int oneDayInSeconds = 24 * 60 * 60;
     bool messageReplyable = true;

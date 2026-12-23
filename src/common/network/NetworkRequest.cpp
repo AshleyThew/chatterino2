@@ -169,6 +169,15 @@ NetworkRequest NetworkRequest::followRedirects(bool on) &&
     return std::move(*this);
 }
 
+NetworkRequest NetworkRequest::ignoreSharedCookies() &&
+{
+    this->data->request.setAttribute(
+        QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
+    this->data->request.setAttribute(
+        QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
+    return std::move(*this);
+}
+
 NetworkRequest NetworkRequest::payload(const QByteArray &payload) &&
 {
     this->data->payload = payload;

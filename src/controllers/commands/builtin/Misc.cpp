@@ -14,6 +14,7 @@
 #include "providers/twitch/TwitchAccount.hpp"
 #include "providers/twitch/TwitchChannel.hpp"
 #include "providers/twitch/TwitchIrcServer.hpp"
+#include "providers/youtube/YouTubeChannel.hpp"
 #include "singletons/Settings.hpp"
 #include "singletons/WindowManager.hpp"
 #include "util/Clipboard.hpp"
@@ -341,6 +342,11 @@ QString streamlink(const CommandContext &ctx)
         else if (ctx.kickChannel)
         {
             target = ctx.kickChannel->slug();
+        }
+        else if (auto *yt = dynamic_cast<YouTubeChannel *>(ctx.channel.get()))
+        {
+            openStreamlinkForChannelOrUrl(yt->streamUrl());
+            return "";
         }
         else
         {
@@ -700,6 +706,13 @@ QString openUsercard(const CommandContext &ctx)
     {
         channel->addSystemMessage("Usage: /usercard <username> [channel] or "
                                   "/usercard id:<id> [channel]");
+        return "";
+    }
+
+    if (channel->isYouTubeChannel())
+    {
+        channel->addSystemMessage(
+            "Usercards are not available in YouTube channels.");
         return "";
     }
 

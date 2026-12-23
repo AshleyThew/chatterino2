@@ -19,6 +19,7 @@
 #include "providers/twitch/TwitchAccount.hpp"
 #include "providers/twitch/TwitchChannel.hpp"
 #include "providers/twitch/TwitchIrcServer.hpp"
+#include "providers/youtube/YouTubeChannel.hpp"
 #include "singletons/Settings.hpp"
 #include "singletons/StreamerMode.hpp"
 #include "singletons/Theme.hpp"
@@ -294,6 +295,18 @@ TwitchChannel::StreamStatus toTwitchStreamStatus(
     };
 }
 
+TwitchChannel::StreamStatus toTwitchStreamStatus(
+    const YouTubeChannel::StreamData &data)
+{
+    return {
+        .live = data.isLive,
+        .viewerCount = static_cast<unsigned>(data.viewerCount),
+        .title = data.title,
+        .uptime = data.uptime,
+        .streamType = QStringLiteral("live"),
+    };
+}
+
 auto distance(QPoint a, QPoint b)
 {
     auto x = std::abs(a.x() - b.x());
@@ -552,8 +565,9 @@ std::unique_ptr<QMenu> SplitHeader::createMainMenu()
     auto selected = this->split_->getSelectedChannel();
     auto *twitchChannel = dynamic_cast<TwitchChannel *>(selected.get());
     auto *kickChannel = dynamic_cast<KickChannel *>(selected.get());
+    auto *youtubeChannel = dynamic_cast<YouTubeChannel *>(selected.get());
 
-    if (twitchChannel || kickChannel)
+    if (twitchChannel || kickChannel || youtubeChannel)
     {
         menu->addAction(
             OPEN_IN_BROWSER,
@@ -579,7 +593,7 @@ std::unique_ptr<QMenu> SplitHeader::createMainMenu()
                             this->split_, &Split::openWithCustomScheme);
         }
 
-        if (this->split_->getChannel()->hasModRights())
+        if (!youtubeChannel && this->split_->getChannel()->hasModRights())
         {
             menu->addAction(
                 OPEN_MOD_VIEW_IN_BROWSER,
@@ -644,7 +658,7 @@ std::unique_ptr<QMenu> SplitHeader::createMainMenu()
             &SplitHeader::reconnect);
     }
 
-    if (twitchChannel || kickChannel)
+    if (twitchChannel || kickChannel || youtubeChannel)
     {
         auto bothSeq = h->getDisplaySequence(
             HotkeyCategory::Split, "reloadEmotes", {std::vector<QString>()});
@@ -1027,6 +1041,18 @@ void SplitHeader::handleChannelChanged()
             });
     }
     this->updatePredictionButton();
+
+    if (auto *youtubeChannel = dynamic_cast<YouTubeChannel *>(channel.get()))
+    {
+        this->channelConnections_.managedConnect(
+            youtubeChannel->streamDataChanged, [this]() {
+                this->updateChannelText();
+            });
+        this->channelConnections_.managedConnect(
+            youtubeChannel->displayNameChanged, [this]() {
+                this->updateChannelText();
+            });
+    }
 }
 
 void SplitHeader::scaleChangedEvent(float scale)
@@ -1169,6 +1195,39 @@ void SplitHeader::updateChannelText()
                  dynamic_cast<KickChannel *>(selectedChannel.get()))
     {
         const auto &stream = kickChannel->streamData();
+        auto twitch = toTwitchStreamStatus(stream);
+        if (stream.isLive)
+        {
+            this->isLive_ = true;
+            if (!stream.thumbnailUrl.isEmpty() &&
+                (!this->lastThumbnail_.isValid() ||
+                 this->lastThumbnail_.elapsed() > THUMBNAIL_MAX_AGE_MS))
+            {
+                NetworkRequest(stream.thumbnailUrl, NetworkRequestType::Get)
+                    .caller(this)
+                    .followRedirects(true)
+                    .onSuccess([this](const auto &result) {
+                        assert(!isAppAboutToQuit());
+
+                        this->thumbnail_ =
+                            QString::fromLatin1(result.getData().toBase64());
+                        this->updateChannelText();
+                    })
+                    .execute();
+                this->lastThumbnail_.restart();
+            }
+            this->tooltipText_ = formatTooltip(twitch, this->thumbnail_, true);
+            title += formatTitle(twitch, *getSettings(), {});
+        }
+        else
+        {
+            this->tooltipText_ = formatOfflineTooltip(twitch);
+        }
+    }
+    else if (auto *youtubeChannel =
+                 dynamic_cast<YouTubeChannel *>(selectedChannel.get()))
+    {
+        const auto &stream = youtubeChannel->streamData();
         auto twitch = toTwitchStreamStatus(stream);
         if (stream.isLive)
         {
@@ -1424,6 +1483,10 @@ void SplitHeader::reloadChannelEmotes()
     else if (auto *kc = dynamic_cast<KickChannel *>(channel.get()))
     {
         kc->reloadSeventvEmotes(true);
+    }
+    else if (auto *yt = dynamic_cast<YouTubeChannel *>(channel.get()))
+    {
+        yt->reloadEmotes(true);
     }
 }
 

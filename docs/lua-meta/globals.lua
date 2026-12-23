@@ -54,6 +54,7 @@ c2.ChannelType = {
     TwitchAutomod = {}, ---@type c2.ChannelType.TwitchAutomod
     TwitchEnd = {}, ---@type c2.ChannelType.TwitchEnd
     Kick = {}, ---@type c2.ChannelType.Kick
+    YouTube = {}, ---@type c2.ChannelType.YouTube
     Misc = {}, ---@type c2.ChannelType.Misc
     Multi = {}, ---@type c2.ChannelType.Multi
 }
@@ -857,6 +858,7 @@ c2.MessageElementFlag = {
     KickUsername = 0,
     PlatformBadgeAlways = 0,
     PlatformBadgeIfUnselected = 0,
+    YouTubeUsername = 0,
     Default = 0,
 }
 

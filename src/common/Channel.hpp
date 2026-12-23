@@ -59,6 +59,7 @@ public:
         /// TwitchEnd
         TwitchEnd,
         Kick,
+        YouTube,
         /// Misc
         Misc,
         Multi,
@@ -78,6 +79,11 @@ public:
     pajlada::Signals::Signal<const std::vector<MessagePtr> &> filledInMessages;
     pajlada::Signals::NoArgSignal displayNameChanged;
     pajlada::Signals::NoArgSignal messagesCleared;
+    /// Invoked when the result of #canSendMessage() changes.
+    ///
+    /// Only channels where this changes without the account changing use this
+    /// (currently YouTube).
+    pajlada::Signals::NoArgSignal canSendChanged;
 
     Type getType() const;
     const QString &getName() const;
@@ -86,6 +92,9 @@ public:
     bool isTwitchChannel() const;
     bool isKickChannel() const;
     bool isTwitchOrKickChannel() const;
+    bool isYouTubeChannel() const;
+    /// Is this a channel on one of the supported platforms?
+    bool isTwitchKickOrYouTubeChannel() const;
     virtual bool isEmpty() const;
 
     std::vector<MessagePtr> getMessageSnapshot() const;
@@ -143,6 +152,9 @@ public:
 
     // CHANNEL INFO
     virtual bool canSendMessage() const;
+    /// Describes why messages can't be sent if #canSendMessage() is false. This
+    /// is a part of a sentence ("[...] because {reason}.").
+    virtual QString sendUnavailableReason() const;
     virtual bool isWritable() const;  // whether split input will be usable
     virtual void sendMessage(const QString &message);
     virtual bool isMod() const;
@@ -242,6 +254,8 @@ constexpr std::optional<std::string_view> qmagicenumSerializedName(
             return "misc";
         case Type::Kick:
             return "kick";
+        case Type::YouTube:
+            return "youtube";
         case Type::Multi:
             return "multi";
 

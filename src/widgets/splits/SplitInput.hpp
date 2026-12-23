@@ -17,8 +17,12 @@
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include <cstddef>
 #include <memory>
+#include <optional>
+#include <unordered_map>
 
+class QMenu;
 class QMimeData;
 
 namespace chatterino {
@@ -29,7 +33,9 @@ class InputCompletionPopup;
 class InputHighlighter;
 class MessageView;
 class LabelButton;
+class MultiChannel;
 class ResizingTextEdit;
+class SendTargetButton;
 class ChannelView;
 class SvgButton;
 class SpellCheckHighlighter;
@@ -118,6 +124,29 @@ protected:
     QString handleSendMessage(const std::vector<QString> &arguments);
     void postMessageSend(const QString &message,
                          const std::vector<QString> &arguments);
+    /// Sends the current input to all channels in a MultiChannel. Commands are
+    /// only run in the active channel.
+    ///
+    /// The reason why a channel is skipped is only shown if it's different from
+    /// the last one.
+    void sendToAllChannels(MultiChannel &channel,
+                           const std::vector<QString> &arguments);
+
+    /// Updates everything that depends on where the next message is sent to
+    /// (the send target button and completions). In splits without a
+    /// MultiChannel, this only hides the button.
+    void updateSendTarget();
+    /// Changes where messages are sent to in a MultiChannel.
+    /// See MultiChannel::setSendTarget().
+    void selectSendTarget(std::optional<size_t> target);
+    /// Adds an exclusive action for every possible send target to `menu`
+    void addSendTargetActions(QMenu *menu, bool disableUnavailable);
+    void showSendTargetMenu();
+
+    /// The channel used for completing emotes and usernames. This is the
+    /// MultiChannel itself if messages are sent to all of its channels.
+    std::shared_ptr<Channel> completionChannel() const;
+    void updateCompletionChannel();
 
     /// Clears the input box, clears reply target if inline replies are enabled
     void clearInput();
@@ -172,6 +201,7 @@ protected:
         // input widgets
         QWidget *inputWrapper;
         QHBoxLayout *inputHbox;
+        SendTargetButton *sendTargetButton;
         ResizingTextEdit *textEdit;
         QLabel *textEditLength;
         LabelButton *sendButton;
@@ -184,6 +214,11 @@ protected:
 
     MessagePtr replyTarget_ = nullptr;
     std::weak_ptr<Channel> replyChannel_;
+    /// The channel last set in #updateCompletionChannel()
+    std::weak_ptr<Channel> completionChannel_;
+    /// The reasons last shown for skipping channels in a MultiChannel. See
+    /// #sendToAllChannels(). The keys are only used for lookups.
+    std::unordered_map<const Channel *, QString> skippedChannels_;
     bool enableInlineReplying_;
 
     pajlada::Signals::SignalHolder managedConnections_;

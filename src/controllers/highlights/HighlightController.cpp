@@ -89,6 +89,13 @@ HighlightController::HighlightController(Settings &settings,
         });
 
     this->signalHolder_.managedConnect(
+        accounts->youtube.currentUserChanged, [this, &settings] {
+            qCDebug(LOG)
+                << "Rebuild checks because YouTube user swapped accounts";
+            this->rebuildChecks(settings);
+        });
+
+    this->signalHolder_.managedConnect(
         getSettings()->sharedHighlights.delayedItemsChanged, [this, &settings] {
             qCDebug(LOG) << "Rebuild checks because shared highlights changed";
             this->rebuildChecks(settings);

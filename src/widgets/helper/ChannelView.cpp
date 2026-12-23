@@ -30,6 +30,7 @@
 #include "providers/twitch/TwitchAccount.hpp"
 #include "providers/twitch/TwitchChannel.hpp"
 #include "providers/twitch/TwitchIrcServer.hpp"
+#include "providers/youtube/YouTubeChannel.hpp"
 #include "singletons/Resources.hpp"
 #include "singletons/Settings.hpp"
 #include "singletons/StreamerMode.hpp"
@@ -85,6 +86,28 @@ constexpr size_t TOOLTIP_EMOTE_ENTRIES_LIMIT = 7;
 using namespace chatterino;
 
 constexpr int SCROLLBAR_PADDING = 8;
+
+bool supportsReplies(const Channel &channel)
+{
+    return channel.isTwitchOrKickChannel() &&
+           channel.getType() != Channel::Type::TwitchWhispers &&
+           channel.getType() != Channel::Type::TwitchLive;
+}
+
+/// Get the page for a user mentioned in a message from YouTube.
+QUrl youtubeUserUrl(const Message &message, const QString &userName)
+{
+    if (!message.userID.isEmpty() &&
+        (userName.compare(message.displayName, Qt::CaseInsensitive) == 0 ||
+         userName.compare(message.loginName, Qt::CaseInsensitive) == 0))
+    {
+        return {u"https://www.youtube.com/channel/" % message.userID};
+    }
+
+    QUrl url(QStringLiteral("https://www.youtube.com"));
+    url.setPath(u"/@" % userName);
+    return url;
+}
 
 void addEmoteContextMenuItems(QMenu *menu, const Emote &emote, QStringView kind)
 {
@@ -1350,6 +1373,13 @@ void ChannelView::setChannel(const ChannelPtr &underlyingChannel)
         {
             this->channelConnections_.managedConnect(
                 kickChannel->liveStatusChanged, [this] {
+                    this->liveStatusChanged.invoke();
+                });
+        }
+        else if (auto *youtubeChannel = dynamic_cast<YouTubeChannel *>(chan))
+        {
+            this->channelConnections_.managedConnect(
+                youtubeChannel->liveStatusChanged, [this] {
                     this->liveStatusChanged.invoke();
                 });
         }
@@ -2830,8 +2860,22 @@ void ChannelView::mouseReleaseEvent(QMouseEvent *event)
                     MessageElementFlag::Username))
             {
                 const auto userName = hoverLayoutElement->getLink().value;
-                const auto type = this->effectiveSourceChannel()->getType();
-                switch (type)
+                const auto &message = *layout->getMessage();
+                if (message.platform == MessagePlatform::YouTube)
+                {
+                    QDesktopServices::openUrl(
+                        youtubeUserUrl(message, userName));
+                    return;
+                }
+                if (message.platform == MessagePlatform::Kick)
+                {
+                    QDesktopServices::openUrl(
+                        QUrl(u"https://kick.com/" % userName));
+                    return;
+                }
+
+                const auto channel = this->inferChannel(message);
+                switch (channel->getType())
                 {
                     case Channel::Type::TwitchWhispers:
                     case Channel::Type::TwitchLive:
@@ -2843,7 +2887,7 @@ void ChannelView::mouseReleaseEvent(QMouseEvent *event)
                                            userName);
                         break;
                     default:
-                        openTwitchUsercard(this->channel_->getName(), userName);
+                        openTwitchUsercard(channel->getName(), userName);
                         break;
                 }
 
@@ -3112,8 +3156,15 @@ void ChannelView::addMessageContextMenuItems(QMenu *menu,
         crossPlatformCopy(copyString);
     });
 
+    // In multi channels, replies are sent to the channel of the message, so
+    // that channel needs to support replies.
+    const auto channelSupportsReplies = [&] {
+        return this->underlyingChannel_->getType() != Channel::Type::Multi ||
+               supportsReplies(*this->inferChannel(*layout->getMessagePtr()));
+    };
+
     // Only display reply option where it makes sense
-    if (this->canReplyToMessages())
+    if (this->canReplyToMessages() && channelSupportsReplies())
     {
         const auto &messagePtr = layout->getMessagePtr();
         switch (messagePtr->isReplyable())
@@ -3219,7 +3270,9 @@ void ChannelView::addMessageContextMenuItems(QMenu *menu,
     }
 
     auto chan = this->inferChannel(*layout->getMessage());
-    if (!layout->getMessage()->id.isEmpty() && chan->hasModRights())
+    // Moderation isn't supported on YouTube
+    if (!layout->getMessage()->id.isEmpty() && chan->hasModRights() &&
+        !chan->isYouTubeChannel())
     {
         menu->addSeparator();
         auto *moderateAction = menu->addAction("Mo&derate");
@@ -3546,6 +3599,12 @@ void ChannelView::showUserInfoPopup(const QString &userName,
         contextChannel =
             getApp()->getTwitch()->getChannelOrEmpty(alternativePopoutChannel);
     }
+    if (this->underlyingChannel_->getType() == Channel::Type::Multi &&
+        !contextChannel->isEmpty())
+    {
+        // The selected channel might be on a different platform.
+        openingChannel = contextChannel;
+    }
     userPopup->setData(userName, contextChannel, openingChannel);
 
     QPoint offset(userPopup->width() / 3, userPopup->height() / 5);
@@ -3595,6 +3654,13 @@ void ChannelView::handleLinkClick(QMouseEvent *event, const Link &link,
         case Link::UserWhisper:
         case Link::UserInfo: {
             auto user = link.value;
+            if (layout->getMessage()->platform == MessagePlatform::YouTube)
+            {
+                // Usercards only support Twitch and Kick
+                QDesktopServices::openUrl(
+                    youtubeUserUrl(*layout->getMessage(), user));
+                break;
+            }
             this->showUserInfoPopup(user, layout->getMessage()->platform,
                                     layout->getMessage()->channelName);
         }
@@ -3615,7 +3681,15 @@ void ChannelView::handleLinkClick(QMouseEvent *event, const Link &link,
         case Link::UserAction: {
             QString value = link.value;
 
-            ChannelPtr channel = this->effectiveSourceChannel();
+            // In multi channels, this must be the channel of the message and not
+            // the selected one.
+            ChannelPtr channel = this->inferChannel(*layout->getMessage());
+            if (channel->isYouTubeChannel() ||
+                layout->getMessage()->platform == MessagePlatform::YouTube)
+            {
+                // Moderation isn't supported on YouTube
+                break;
+            }
 
             // Execute command clicking a moderator button
             value = getApp()->getCommands()->execCustomCommand(
@@ -3661,6 +3735,12 @@ void ChannelView::handleLinkClick(QMouseEvent *event, const Link &link,
             {
                 searchName = searchName.sliced(sizeof(":kick:") - 1);
             }
+            const bool searchYouTubeChannel =
+                link.value.startsWith(u":youtube:");
+            if (searchYouTubeChannel)
+            {
+                searchName = searchName.sliced(sizeof(":youtube:") - 1);
+            }
 
             for (auto *page : openPages)
             {
@@ -3669,10 +3749,13 @@ void ChannelView::handleLinkClick(QMouseEvent *event, const Link &link,
                 // Search for channel matching link in page/split container
                 // TODO(zneix): Consider opening a channel if it's closed (?)
                 auto it = std::ranges::find_if(
-                    splits, [searchName, searchKickChannel](Split *split) {
+                    splits, [searchName, searchKickChannel,
+                             searchYouTubeChannel](Split *split) {
                         return split->getChannel()->getName() == searchName &&
                                split->getChannel()->isKickChannel() ==
-                                   searchKickChannel;
+                                   searchKickChannel &&
+                               split->getChannel()->isYouTubeChannel() ==
+                                   searchYouTubeChannel;
                     });
 
                 if (it != splits.end())
@@ -3954,24 +4037,23 @@ bool ChannelView::canReplyToMessages() const
 
     assert(this->channel_ != nullptr);
 
+    if (const auto *mc =
+            dynamic_cast<const MultiChannel *>(this->underlyingChannel_.get()))
+    {
+        // Replies are sent to the channel of the message, so it doesn't matter
+        // which channel is selected.
+        return std::ranges::any_of(mc->channels(), [](const auto &child) {
+            return supportsReplies(*child.channel);
+        });
+    }
+
     auto chan = this->selectedChannel();
     if (!chan)
     {
         return false;
     }
 
-    if (!chan->isTwitchOrKickChannel())
-    {
-        return false;
-    }
-
-    if (chan->getType() == Channel::Type::TwitchWhispers ||
-        chan->getType() == Channel::Type::TwitchLive)
-    {
-        return false;
-    }
-
-    return true;
+    return supportsReplies(*chan);
 }
 
 void ChannelView::setLinkInfoTooltip(LinkInfo *info)

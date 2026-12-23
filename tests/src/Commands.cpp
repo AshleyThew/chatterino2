@@ -1114,6 +1114,35 @@ TEST(Commands, E2E)
         "/pin --id existing-after --duration 120", channel, false);
 }
 
+TEST(Commands, isCommand)
+{
+    MockApplication app;
+    app.commands.items.append(Command{"hello there", "general kenobi"});
+    app.commands.items.append(Command{"!cmd", "test"});
+
+    // builtin
+    EXPECT_TRUE(app.commands.isCommand("/ban forsen"));
+    EXPECT_TRUE(app.commands.isCommand("  /ban forsen"));
+    // unknown, but a platform might understand them
+    EXPECT_TRUE(app.commands.isCommand("/not-a-real-command"));
+    EXPECT_TRUE(app.commands.isCommand(".notarealcommand foo"));
+    // user-defined
+    EXPECT_TRUE(app.commands.isCommand("!cmd"));
+    EXPECT_TRUE(app.commands.isCommand("!cmd foo"));
+    EXPECT_TRUE(app.commands.isCommand("hello there"));
+    EXPECT_TRUE(app.commands.isCommand("hello there foo"));
+
+    EXPECT_FALSE(app.commands.isCommand(""));
+    EXPECT_FALSE(app.commands.isCommand(" "));
+    EXPECT_FALSE(app.commands.isCommand("/"));
+    EXPECT_FALSE(app.commands.isCommand("/ foo"));
+    EXPECT_FALSE(app.commands.isCommand("..."));
+    EXPECT_FALSE(app.commands.isCommand(".5 seconds"));
+    EXPECT_FALSE(app.commands.isCommand("hello"));
+    EXPECT_FALSE(app.commands.isCommand("foo /ban forsen"));
+    EXPECT_FALSE(app.commands.isCommand("foo !cmd"));
+}
+
 TEST(Commands, customCommands)
 {
     MockApplication app;

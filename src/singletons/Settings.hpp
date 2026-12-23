@@ -719,6 +719,11 @@ public:
         KickConnectionPreference::Default,
     };
 
+    // The Google OAuth client used to log in to YouTube. Chatterino doesn't ship
+    // with one, so users need to provide their own.
+    QStringSetting youtubeClientID = {"/youtube/oauth/clientID", ""};
+    QStringSetting youtubeClientSecret = {"/youtube/oauth/clientSecret", ""};
+
     EnumStringSetting<ChatSendProtocol> chatSendProtocol = {
         "/misc/chatSendProtocol", ChatSendProtocol::Default};
 

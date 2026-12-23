@@ -60,6 +60,11 @@ Channel::Channel(const QString &name, Type type)
     {
         this->messagePlatform_ = MessagePlatform::Kick;
     }
+    else if (this->isYouTubeChannel())
+    {
+        this->platform_ = "youtube";
+        this->messagePlatform_ = MessagePlatform::YouTube;
+    }
     else
     {
         this->messagePlatform_ = MessagePlatform::AnyOrTwitch;
@@ -108,6 +113,16 @@ bool Channel::isKickChannel() const
 bool Channel::isTwitchOrKickChannel() const
 {
     return this->isTwitchChannel() || this->isKickChannel();
+}
+
+bool Channel::isYouTubeChannel() const
+{
+    return this->type_ == Type::YouTube;
+}
+
+bool Channel::isTwitchKickOrYouTubeChannel() const
+{
+    return this->isTwitchOrKickChannel() || this->isYouTubeChannel();
 }
 
 bool Channel::isEmpty() const
@@ -498,6 +513,12 @@ MessageSinkTraits Channel::sinkTraits() const
 bool Channel::canSendMessage() const
 {
     return false;
+}
+
+QString Channel::sendUnavailableReason() const
+{
+    return QStringLiteral(
+        "you can't send messages there. Make sure you're logged in");
 }
 
 bool Channel::isWritable() const

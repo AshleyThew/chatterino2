@@ -38,6 +38,11 @@ public:
         uint64_t userID,
         SuccessCallback<const QJsonObject &, const QByteArray &> &&onSuccess,
         ErrorCallback &&onError);
+    /// @param channelID The ID of the channel (UC...)
+    void getUserByYouTubeID(
+        const QString &channelID,
+        SuccessCallback<const QJsonObject &, const QByteArray &> &&onSuccess,
+        ErrorCallback &&onError);
     void getEmoteSet(
         const QString &emoteSet,
         SuccessCallback<const QJsonObject &, const QByteArray &> &&onSuccess,

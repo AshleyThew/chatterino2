@@ -63,6 +63,13 @@ public:
     ///  - "/non-existing-command" returns 0
     qsizetype commandTriggerLen(QStringView text);
 
+    /// Returns true if sending `text` could run a command.
+    ///
+    /// This is the case if #execCommand() would run or expand a command (builtin,
+    /// user-defined, or from a plugin) or if the text looks like a command to a
+    /// platform (`/` or `.` followed by a letter).
+    bool isCommand(const QString &textNoEmoji);
+
 private:
     void load(Paths &paths);
 

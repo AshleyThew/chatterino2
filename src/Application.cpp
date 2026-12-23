@@ -53,6 +53,7 @@
 #include "providers/twitch/TwitchChannel.hpp"
 #include "providers/twitch/TwitchIrcServer.hpp"
 #include "providers/twitch/TwitchUsers.hpp"
+#include "providers/youtube/YouTubeChatServer.hpp"
 #include "singletons/CrashHandler.hpp"
 #include "singletons/Fonts.hpp"
 #include "singletons/helper/LoggingChannel.hpp"
@@ -203,6 +204,7 @@ Application::Application(Settings &_settings, const Paths &paths,
     , pronouns(new pronouns::Pronouns)
     , spellChecker(new SpellChecker)
     , kickChatServer(new KickChatServer)
+    , youtubeChatServer(new YouTubeChatServer)
 #ifdef CHATTERINO_HAVE_PLUGINS
     , plugins(new PluginController(paths))
 #endif
@@ -256,6 +258,7 @@ void Application::initialize(Settings &settings, const Paths &paths)
 
     this->twitch->initialize();
     this->kickChatServer->initialize();
+    this->youtubeChatServer->initialize();
 
     // Load live status
     this->notifications->initialize();
@@ -631,6 +634,14 @@ KickChatServer *Application::getKickChatServer()
     assert(this->kickChatServer);
 
     return this->kickChatServer.get();
+}
+
+YouTubeChatServer *Application::getYouTubeChatServer()
+{
+    assertInGuiThread();
+    assert(this->youtubeChatServer);
+
+    return this->youtubeChatServer.get();
 }
 
 void Application::aboutToQuit()

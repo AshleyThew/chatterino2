@@ -10,6 +10,7 @@
 #include "controllers/highlights/HighlightResult.hpp"
 #include "providers/kick/KickAccount.hpp"
 #include "providers/twitch/TwitchAccount.hpp"  // IWYU pragma: keep
+#include "providers/youtube/YouTubeAccount.hpp"
 
 namespace chatterino::highlights {
 
@@ -48,15 +49,30 @@ HighlightCheck YourUsernameHighlight::buildCheck() const
                 QRegularExpression::CaseInsensitiveOption,
         };
     }();
+    auto youtubeRe = [&] -> std::optional<QRegularExpression> {
+        auto user = getApp()->getAccounts()->youtube.current();
+        auto name = user->username();
+        if (user->isAnonymous() || name.isEmpty())
+        {
+            return std::nullopt;
+        }
 
-    if (!twitchRe && !kickRe)
+        return QRegularExpression{
+            REGEX_START_BOUNDARY % QRegularExpression::escape(name) %
+                REGEX_END_BOUNDARY,
+            QRegularExpression::UseUnicodePropertiesOption |
+                QRegularExpression::CaseInsensitiveOption,
+        };
+    }();
+
+    if (!twitchRe && !kickRe && !youtubeRe)
     {
         return {};
     }
 
     return {
-        [highlight = *this, twitchRe,
-         kickRe](const Params &p) -> std::optional<HighlightResult> {
+        [highlight = *this, twitchRe, kickRe,
+         youtubeRe](const Params &p) -> std::optional<HighlightResult> {
             if (p.self)
             {
                 return std::nullopt;
@@ -74,6 +90,14 @@ HighlightCheck YourUsernameHighlight::buildCheck() const
                 break;
                 case MessagePlatform::Kick: {
                     if (!kickRe || !kickRe->match(p.originalMessage).hasMatch())
+                    {
+                        return std::nullopt;
+                    }
+                }
+                break;
+                case MessagePlatform::YouTube: {
+                    if (!youtubeRe ||
+                        !youtubeRe->match(p.originalMessage).hasMatch())
                     {
                         return std::nullopt;
                     }

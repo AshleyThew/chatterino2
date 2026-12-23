@@ -27,7 +27,8 @@ public:
 
     /// @brief Initializes a source for UserItems from the given channel.
     /// @param channel Channel to initialize users from. Must be a TwitchChannel
-    /// or completion is a no-op.
+    /// or completion is a no-op. If this is a MultiChannel, the users of all
+    /// channels a message would be sent to are used (without duplicates).
     /// @param strategy Strategy to apply
     /// @param callback ActionCallback to invoke upon InputCompletionItem selection.
     /// See InputCompletionItem::action(). Can be nullptr.

@@ -48,6 +48,7 @@
 #include "providers/twitch/TwitchAccount.hpp"
 #include "providers/twitch/TwitchChannel.hpp"
 #include "providers/twitch/TwitchCommon.hpp"
+#include "providers/youtube/YouTubeChannel.hpp"
 #include "singletons/Paths.hpp"
 #include "util/CombinePath.hpp"
 #include "util/QStringHash.hpp"
@@ -547,8 +548,16 @@ CommandModel *CommandController::createModel(QObject *parent)
 QString CommandController::execCommand(const QString &textNoEmoji,
                                        ChannelPtr channel, bool dryRun)
 {
-    QString text =
-        getApp()->getEmotes()->getEmojis()->replaceShortCodes(textNoEmoji);
+    const auto replaceShortCodes = [&](const QString &source) {
+        // Custom emoji on YouTube can have the same names as regular ones
+        if (const auto *yt = dynamic_cast<YouTubeChannel *>(channel.get()))
+        {
+            return yt->replaceShortCodes(source);
+        }
+        return getApp()->getEmotes()->getEmojis()->replaceShortCodes(source);
+    };
+
+    QString text = replaceShortCodes(textNoEmoji);
     QStringList words = text.split(' ', Qt::SkipEmptyParts);
 
     if (words.length() == 0)
@@ -563,7 +572,7 @@ QString CommandController::execCommand(const QString &textNoEmoji,
         const auto it = this->userCommands_.find(commandName);
         if (it != this->userCommands_.end())
         {
-            text = getApp()->getEmotes()->getEmojis()->replaceShortCodes(
+            text = replaceShortCodes(
                 this->execCustomCommand(words, it.value(), dryRun, channel));
 
             words = text.split(' ', Qt::SkipEmptyParts);
@@ -763,6 +772,23 @@ QString CommandController::execCustomCommand(
 QStringList CommandController::getDefaultChatterinoCommandList()
 {
     return this->defaultChatterinoCommandAutoCompletions_;
+}
+
+bool CommandController::isCommand(const QString &textNoEmoji)
+{
+    // Same as in `execCommand` - triggers can contain emojis
+    const QString text = getApp()
+                             ->getEmotes()
+                             ->getEmojis()
+                             ->replaceShortCodes(textNoEmoji)
+                             .trimmed();
+    if (this->commandTriggerLen(text) > 0)
+    {
+        return true;
+    }
+
+    return text.size() >= 2 && (text[0] == u'/' || text[0] == u'.') &&
+           text[1].isLetter();
 }
 
 qsizetype CommandController::commandTriggerLen(QStringView text)

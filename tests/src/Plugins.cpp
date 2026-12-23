@@ -938,7 +938,8 @@ TEST_F(PluginTest, MessageElementFlag)
                          "Timestamp=0x8,"
                          "TwitchGif=0x80,"
                          "Username=0x4,"
-                         "WatchStreakHeader=0x20000000000";
+                         "WatchStreakHeader=0x20000000000,"
+                         "YouTubeUsername=0x20000000000000";
 
     std::string got = (*lua)["out"];
     ASSERT_EQ(got, VALUES);
@@ -967,7 +968,8 @@ TEST_F(PluginTest, ChannelType)
                          "TwitchLive,"
                          "TwitchMentions,"
                          "TwitchWatching,"
-                         "TwitchWhispers";
+                         "TwitchWhispers,"
+                         "YouTube";
 
     std::string got = (*this->lua)["out"];
     ASSERT_EQ(got, VALUES);

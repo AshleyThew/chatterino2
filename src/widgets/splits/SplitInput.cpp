@@ -25,6 +25,7 @@
 #include "util/LayoutCreator.hpp"
 #include "util/MultiChannel.hpp"
 #include "util/PostToThread.hpp"
+#include "util/QMagicEnum.hpp"
 #include "widgets/buttons/LabelButton.hpp"
 #include "widgets/buttons/SvgButton.hpp"
 #include "widgets/dialogs/EmotePopup.hpp"
@@ -36,15 +37,20 @@
 #include "widgets/Scrollbar.hpp"
 #include "widgets/splits/InputCompletionPopup.hpp"
 #include "widgets/splits/InputHighlighter.hpp"
+#include "widgets/splits/SendTargetButton.hpp"
 #include "widgets/splits/Split.hpp"
 #include "widgets/splits/SplitContainer.hpp"
 
 #include <QActionGroup>
 #include <QCompleter>
+#include <QKeySequence>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPixmap>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QStringBuilder>
 #include <qwindow.h>
 
 #include <algorithm>
@@ -66,6 +72,15 @@ qreal highlightEasingFunction(qreal progress)
         return 1.0 - pow(10.0 * progress, 3.0);
     }
     return 1.0 + pow((20.0 / 9.0) * (0.5 * progress - 0.5), 3.0);
+}
+
+/// Returns the badge of a platform or a null pixmap if there's none
+QPixmap platformBadge(MultiChannel::Platform platform)
+{
+    const QString path = u":/badges/platform-" %
+                         qmagicenum::enumNameString(platform).toLower() %
+                         u"-36.webp";
+    return QPixmap(path);
 }
 
 class BackwardsSearchLineEdit : public QLineEdit
@@ -329,6 +344,14 @@ void SplitInput::initLayout()
         inputWrapper.setLayoutType<QHBoxLayout>().withoutMargin().assign(
             &this->ui_.inputHbox);
 
+    // where messages are sent to (only visible in multi channels)
+    hboxLayout.emplace<SendTargetButton>().assign(&this->ui_.sendTargetButton);
+    this->ui_.sendTargetButton->hide();
+    QObject::connect(this->ui_.sendTargetButton, &Button::leftClicked, this,
+                     [this] {
+                         this->showSendTargetMenu();
+                     });
+
     // input
     auto textEdit =
         hboxLayout.emplace<ResizingTextEdit>().assign(&this->ui_.textEdit);
@@ -557,7 +580,7 @@ void SplitInput::openEmotePopup()
             });
     }
 
-    this->emotePopup_->loadChannel(this->split_->getSelectedChannel());
+    this->emotePopup_->loadChannel(this->completionChannel());
     this->emotePopup_->show();
     this->emotePopup_->raise();
     this->emotePopup_->activateWindow();
@@ -565,6 +588,18 @@ void SplitInput::openEmotePopup()
 
 QString SplitInput::handleSendMessage(const std::vector<QString> &arguments)
 {
+    // Replies are always sent to the channel of the message replied to
+    if (!this->replyTarget_)
+    {
+        auto channel = this->split_->getChannel();
+        auto *mc = dynamic_cast<MultiChannel *>(channel.get());
+        if (mc && mc->sendToAll())
+        {
+            this->sendToAllChannels(*mc, arguments);
+            return "";
+        }
+    }
+
     ChannelPtr c;
     if (this->replyTarget_)
     {
@@ -633,6 +668,253 @@ QString SplitInput::handleSendMessage(const std::vector<QString> &arguments)
 
     this->postMessageSend(message, arguments);
     return "";
+}
+
+void SplitInput::sendToAllChannels(MultiChannel &channel,
+                                   const std::vector<QString> &arguments)
+{
+    QString message = this->ui_.textEdit->toPlainText();
+    message = message.replace('\n', ' ');
+
+    auto *commands = getApp()->getCommands();
+    const auto *active = channel.activeChannel();
+    if (active && commands->isCommand(message))
+    {
+        // Commands can have side effects, so they must only run once.
+        channel.addSystemMessage(u"Commands are sent to " % active->label() %
+                                 u" only.");
+        const ChannelPtr target = active->channel;
+        target->sendMessage(commands->execCommand(message, target, false));
+    }
+    else if (!message.trimmed().isEmpty())
+    {
+        const auto targets = channel.sendTargets();
+        for (const auto &child : channel.channels())
+        {
+            if (child.channel->canSendMessage())
+            {
+                this->skippedChannels_.erase(child.channel.get());
+                continue;
+            }
+
+            const auto reason = child.channel->sendUnavailableReason();
+            const auto previous = std::exchange(
+                this->skippedChannels_[child.channel.get()], reason);
+            // If the message isn't sent anywhere, always tell the user.
+            if (previous != reason || targets.empty())
+            {
+                channel.addSystemMessage(u"Message not sent to " %
+                                         child.label() % u" because " % reason %
+                                         u'.');
+            }
+        }
+
+        for (const auto *target : targets)
+        {
+            target->channel->sendMessage(
+                commands->execCommand(message, target->channel, false));
+        }
+    }
+
+    this->postMessageSend(message, arguments);
+}
+
+void SplitInput::selectSendTarget(std::optional<size_t> target)
+{
+    auto channel = this->split_->getChannel();
+    auto *mc = dynamic_cast<MultiChannel *>(channel.get());
+    if (!mc)
+    {
+        return;
+    }
+    mc->setSendTarget(target);
+    getApp()->getWindows()->forceLayoutChannelViews();
+}
+
+void SplitInput::addSendTargetActions(QMenu *menu, bool disableUnavailable)
+{
+    auto channel = this->split_->getChannel();
+    const auto *mc = dynamic_cast<const MultiChannel *>(channel.get());
+    if (!mc)
+    {
+        return;
+    }
+
+    auto *group = new QActionGroup(menu);
+    const auto currentTarget = mc->sendTarget();
+    const auto addTarget = [&](const QString &name,
+                               std::optional<size_t> target) {
+        auto *action = menu->addAction(name);
+        action->setActionGroup(group);
+        action->setCheckable(true);
+        action->setChecked(target == currentTarget);
+        QObject::connect(action, &QAction::triggered, this, [this, target] {
+            this->selectSendTarget(target);
+        });
+        return action;
+    };
+
+    const auto channels = mc->channels();
+    for (size_t i = 0; i < channels.size(); i++)
+    {
+        const auto &child = channels[i];
+        const bool canSend = child.channel->canSendMessage();
+
+        QString name = child.label();
+        name.replace(u"&"_s, u"&&"_s);  // '&' would be used as a mnemonic
+        if (!canSend)
+        {
+            name += u" (can't send)";
+        }
+
+        auto *action = addTarget(name, i);
+        action->setIcon(platformBadge(child.platform));
+        action->setEnabled(canSend || !disableUnavailable);
+    }
+
+    if (channels.size() > 1)
+    {
+        menu->addSeparator();
+        addTarget(u"All chats"_s, std::nullopt);
+    }
+}
+
+void SplitInput::showSendTargetMenu()
+{
+    auto *menu = new QMenu(this);
+    QObject::connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
+    this->addSendTargetActions(menu, true);
+
+    // The input is at the bottom of the split, so open the menu above it
+    const auto *button = this->ui_.sendTargetButton;
+    menu->popup(button->mapToGlobal(QPoint(0, -menu->sizeHint().height())));
+}
+
+void SplitInput::updateSendTarget()
+{
+    auto *button = this->ui_.sendTargetButton;
+
+    auto channel = this->split_->getChannel();
+    const auto *mc = dynamic_cast<const MultiChannel *>(channel.get());
+    if (!mc || !mc->activeChannel())
+    {
+        button->hide();
+        return;
+    }
+
+    const MultiChannel::ChildChannel *replyChild = nullptr;
+    if (this->replyTarget_)
+    {
+        const auto replyChannel = this->replyChannel_.lock();
+        for (const auto &child : mc->channels())
+        {
+            if (child.channel == replyChannel)
+            {
+                replyChild = &child;
+                break;
+            }
+        }
+    }
+
+    const auto showChild = [button](const MultiChannel::ChildChannel &child) {
+        const auto badge = platformBadge(child.platform);
+        // The text needs to include the platform if we don't have a badge
+        button->setContent(
+            badge, badge.isNull() ? child.label() : child.displayName());
+    };
+
+    QString tooltip;
+    if (replyChild)
+    {
+        showChild(*replyChild);
+        tooltip = u"Your reply is sent to " % replyChild->label() %
+                  u", because that's where the message is from.";
+    }
+    else
+    {
+        if (mc->sendToAll())
+        {
+            const auto targets = mc->sendTargets();
+            button->setContent(
+                {}, u"All (" % QString::number(targets.size()) % u')');
+
+            QStringList names;
+            for (const auto *target : targets)
+            {
+                names.append(target->label());
+            }
+            tooltip = names.isEmpty()
+                          ? u"You can't send messages in any of the chats."_s
+                          : QString(u"Messages are sent to all chats: " %
+                                    names.join(u", "_s) % u'.');
+        }
+        else
+        {
+            showChild(*mc->activeChannel());
+            tooltip = u"Messages are sent to " % mc->activeChannel()->label() %
+                      u'.';
+        }
+
+        tooltip += u"\nClick to change where messages are sent.";
+        const auto hotkey = getApp()->getHotkeys()->getDisplaySequence(
+            HotkeyCategory::Split, "changeMultichannelContext", {{"next"}});
+        if (!hotkey.isEmpty())
+        {
+            tooltip += u"\nPress " %
+                       hotkey.toString(QKeySequence::NativeText) %
+                       u" to select the next chat.";
+        }
+    }
+    button->setToolTip(tooltip);
+    // The target of a reply can't be changed
+    button->setEnabled(replyChild == nullptr);
+    button->show();
+
+    this->updateCompletionChannel();
+}
+
+ChannelPtr SplitInput::completionChannel() const
+{
+    auto channel = this->split_->getChannel();
+    const auto *mc = dynamic_cast<const MultiChannel *>(channel.get());
+    if (mc)
+    {
+        if (this->replyTarget_)
+        {
+            if (auto replyChannel = this->replyChannel_.lock())
+            {
+                return replyChannel;
+            }
+        }
+        else if (mc->sendToAll())
+        {
+            return channel;
+        }
+    }
+    return this->split_->getSelectedChannel();
+}
+
+void SplitInput::updateCompletionChannel()
+{
+    auto channel = this->completionChannel();
+    if (channel == this->completionChannel_.lock())
+    {
+        return;
+    }
+    this->completionChannel_ = channel;
+
+    this->ui_.textEdit->setCompleter(new QCompleter(channel->completionModel));
+
+    // The highlighter only supports a single channel
+    if (channel->getType() == Channel::Type::Multi)
+    {
+        channel = this->split_->getSelectedChannel();
+    }
+    // This might be called while the input is still being created
+    if (this->inputHighlighter)
+    {
+        this->inputHighlighter->setChannel(channel);
+    }
 }
 
 void SplitInput::postMessageSend(const QString &message,
@@ -1036,42 +1318,11 @@ void SplitInput::installTextEditEvents()
     std::ignore = this->ui_.textEdit->contextMenuRequested.connect(
         [this](QMenu *menu, QPoint pos) {
             auto channel = this->split_->getChannel();
-            if (auto *mc = dynamic_cast<MultiChannel *>(channel.get()))
+            if (auto *mc = dynamic_cast<MultiChannel *>(channel.get());
+                mc && !mc->channels().empty())
             {
-                auto channels = mc->channels();
-                auto currentIdx = mc->activeChannelIndex();
-                if (!channels.empty())
-                {
-                    auto *submenu = menu->addMenu("Set Context");
-                    auto *group = new QActionGroup(submenu);
-
-                    for (size_t i = 0; i < channels.size(); i++)
-                    {
-                        QString name = channels[i].channel->getName() % u" (";
-                        name +=
-                            qmagicenum::enumNameString(channels[i].platform);
-                        name += ')';
-                        auto *action = new QAction(name, submenu);
-                        action->setActionGroup(group);
-                        action->setCheckable(true);
-                        action->setChecked(i == currentIdx);
-                        QObject::connect(
-                            action, &QAction::toggled, this,
-                            [this, i](bool checked) {
-                                if (!checked)
-                                {
-                                    return;
-                                }
-                                auto *mc = dynamic_cast<MultiChannel *>(
-                                    this->split_->getChannel().get());
-                                mc->setActiveChannelIndex(i);
-                                getApp()
-                                    ->getWindows()
-                                    ->forceLayoutChannelViews();
-                            });
-                        submenu->addAction(action);
-                    }
-                }
+                auto *submenu = menu->addMenu("Set Context");
+                this->addSendTargetActions(submenu, false);
             }
 
 #ifdef CHATTERINO_WITH_SPELLCHECK
@@ -1165,11 +1416,13 @@ void SplitInput::onCursorPositionChanged()
 
 void SplitInput::updateCompletionPopup()
 {
-    auto *channel = this->split_->getSelectedChannel().get();
-    auto *tc = dynamic_cast<TwitchChannel *>(channel);
+    const auto channel = this->completionChannel();
+    auto *tc = dynamic_cast<TwitchChannel *>(channel.get());
+    // This is only a MultiChannel if messages are sent to all channels
+    const bool isMulti = channel->getType() == Channel::Type::Multi;
     bool showEmoteCompletion = getSettings()->emoteCompletionWithColon;
-    bool showUsernameCompletion =
-        tc != nullptr && getSettings()->showUsernameCompletionMenu;
+    bool showUsernameCompletion = (tc != nullptr || isMulti) &&
+                                  getSettings()->showUsernameCompletionMenu;
     if (!showEmoteCompletion && !showUsernameCompletion)
     {
         this->hideCompletionPopup();
@@ -1259,7 +1512,7 @@ void SplitInput::showCompletionPopup(const QString &text, CompletionKind kind)
     auto *popup = this->inputCompletionPopup_.data();
     assert(popup);
 
-    popup->updateCompletion(text, kind, this->split_->getSelectedChannel());
+    popup->updateCompletion(text, kind, this->completionChannel());
 
     auto pos = this->mapToGlobal(QPoint{0, 0}) - QPoint(0, popup->height()) +
                QPoint((this->width() - popup->width()) / 2, 0);
@@ -1709,6 +1962,8 @@ void SplitInput::setReply(MessagePtr target, std::weak_ptr<Channel> channel)
             this->clearReplyTarget();
         }
     }
+
+    this->updateSendTarget();
 }
 
 void SplitInput::setPlaceholderText(const QString &text)
@@ -1739,6 +1994,7 @@ void SplitInput::clearReplyTarget()
     {
         this->setMaximumHeight(this->scaledMaxHeight());
     }
+    this->updateSendTarget();
 }
 
 bool SplitInput::shouldPreventInput(const QString &text) const
@@ -1748,14 +2004,25 @@ bool SplitInput::shouldPreventInput(const QString &text) const
         return false;
     }
 
-    auto channel = this->split_->getSelectedChannel();
+    auto channel = this->completionChannel();
 
     if (channel == nullptr)
     {
         return false;
     }
 
-    if (!channel->isTwitchChannel())
+    bool anyTwitch = channel->isTwitchChannel();
+    if (const auto *mc = dynamic_cast<const MultiChannel *>(channel.get()))
+    {
+        // Messages are sent to all channels, so the limit applies if it applies
+        // to any of them.
+        anyTwitch =
+            std::ranges::any_of(mc->sendTargets(), [](const auto *target) {
+                return target->channel->isTwitchChannel();
+            });
+    }
+
+    if (!anyTwitch)
     {
         // Don't respect this setting for IRC channels as the limits might be server-specific
         return false;
@@ -2071,22 +2338,34 @@ void SplitInput::setSendWaitStatus(const QString &text) const
 void SplitInput::updateChannel()
 {
     this->channelConnections_.clear();
+    this->skippedChannels_.clear();
 
     auto channel = this->split_->getChannel();
     if (auto *multiChannel = dynamic_cast<MultiChannel *>(channel.get()))
     {
         this->channelConnections_.managedConnect(
             multiChannel->activeChannelChanged, [this] {
-                auto selected = this->split_->getSelectedChannel();
-                this->ui_.textEdit->setCompleter(
-                    new QCompleter(selected->completionModel));
-                this->inputHighlighter->setChannel(selected);
+                this->updateSendTarget();
+                if (this->emotePopup_)
+                {
+                    // Only show emotes that can be used in the new target
+                    this->emotePopup_->loadChannel(this->completionChannel());
+                }
             });
+        for (const auto &child : multiChannel->channels())
+        {
+            this->channelConnections_.managedConnect(
+                child.channel->canSendChanged,
+                [this, childPtr = child.channel.get()] {
+                    this->skippedChannels_.erase(childPtr);
+                    this->updateSendTarget();
+                });
+        }
     }
 
-    auto selected = this->split_->getSelectedChannel();
-    this->ui_.textEdit->setCompleter(new QCompleter(selected->completionModel));
-    this->inputHighlighter->setChannel(selected);
+    this->completionChannel_.reset();
+    this->updateCompletionChannel();
+    this->updateSendTarget();
 }
 
 }  // namespace chatterino

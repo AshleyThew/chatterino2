@@ -2,7 +2,10 @@
 
 #include <QObject>
 
+#include <cstdint>
 #include <functional>
+
+class QTcpServer;
 
 namespace chatterino {
 
@@ -22,8 +25,13 @@ public:
     void setHandler(HandlerCb handler);
     const HandlerCb &handler() const;
 
+    /// The port this server is listening on (useful if it was created with port
+    /// 0). Returns 0 if the server failed to listen.
+    uint16_t port() const;
+
 private:
     HandlerCb handler_;
+    QTcpServer *tcpServer_ = nullptr;
 };
 
 }  // namespace chatterino

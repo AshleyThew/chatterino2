@@ -497,8 +497,11 @@ void TextLayoutElement::paint(QPainter &painter,
 
     bool isNametag = this->getLink().type == chatterino::Link::UserInfo ||
                      this->getLink().type == chatterino::Link::UserWhisper;
-    bool drawPaint = isNametag && this->messageColor_ != MessageColor::System &&
-                     getSettings()->displaySevenTVPaints;
+    // Paints are looked up by name. Don't use the ones from Twitch users.
+    bool drawPaint =
+        isNametag && this->messageColor_ != MessageColor::System &&
+        getSettings()->displaySevenTVPaints &&
+        !this->getCreator().getFlags().has(MessageElementFlag::YouTubeUsername);
     if (drawPaint)
     {
         auto paint = app->getSeventvPaints()->getPaint(
@@ -540,7 +543,9 @@ bool TextLayoutElement::paintAnimated(QPainter &painter, const qreal yOffset)
     const bool isNametag =
         this->getLink().type == chatterino::Link::UserInfo ||
         this->getLink().type == chatterino::Link::UserWhisper;
-    const bool drawPaint = isNametag && getSettings()->displaySevenTVPaints;
+    const bool drawPaint =
+        isNametag && getSettings()->displaySevenTVPaints &&
+        !this->getCreator().getFlags().has(MessageElementFlag::YouTubeUsername);
     if (!drawPaint)
     {
         return false;

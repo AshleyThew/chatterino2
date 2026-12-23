@@ -17,6 +17,7 @@
 #include "mocks/BaseApplication.hpp"
 #include "mocks/Channel.hpp"
 #include "mocks/EmoteController.hpp"
+#include "mocks/Logging.hpp"
 #include "mocks/TwitchIrcServer.hpp"
 #include "providers/bttv/BttvEmotes.hpp"
 #include "providers/ffz/FfzEmotes.hpp"
@@ -29,6 +30,7 @@
 #include "singletons/Theme.hpp"
 #include "singletons/WindowManager.hpp"
 #include "Test.hpp"
+#include "util/MultiChannel.hpp"
 #include "widgets/helper/ChannelView.hpp"
 #include "widgets/helper/ResizingTextEdit.hpp"
 #include "widgets/listview/GenericListView.hpp"
@@ -45,12 +47,51 @@
 #include <QString>
 
 #include <initializer_list>
+#include <map>
 #include <tuple>
 
 using namespace chatterino;
 using ::testing::Exactly;
 
 namespace {
+
+class SendTestChannel : public mock::MockChannel
+{
+public:
+    using mock::MockChannel::MockChannel;
+
+    bool canSendMessage() const override
+    {
+        return this->canSend;
+    }
+
+    void sendMessage(const QString &message) override
+    {
+        if (!message.isEmpty())
+        {
+            this->sent.append(message);
+        }
+    }
+
+    bool canSend = true;
+    QStringList sent;
+};
+
+class SendTestTwitchServer : public mock::MockTwitchIrcServer
+{
+public:
+    ChannelPtr getOrAddChannel(const QString &name) override
+    {
+        auto &channel = this->channels[name];
+        if (!channel)
+        {
+            channel = std::make_shared<SendTestChannel>(name);
+        }
+        return channel;
+    }
+
+    std::map<QString, std::shared_ptr<SendTestChannel>> channels;
+};
 
 class MockApplication : public mock::BaseApplication
 {
@@ -92,7 +133,13 @@ public:
         return &this->twitch;
     }
 
-    mock::MockTwitchIrcServer twitch;
+    ILogging *getChatLogger() override
+    {
+        return &this->logging;
+    }
+
+    mock::EmptyLogging logging;
+    SendTestTwitchServer twitch;
 
     BttvEmotes *getBttvEmotes() override
     {
@@ -138,6 +185,7 @@ public:
 class TestSplitInput : public SplitInput
 {
 public:
+    using SplitInput::handleSendMessage;
     using SplitInput::insertCompletionText;
     using SplitInput::SplitInput;
 
@@ -846,6 +894,106 @@ TEST(SplitInput, EscapeClosesCompletionWithoutCancellingReply)
     QApplication::sendEvent(edit, &escape);
     EXPECT_FALSE(popup->isVisible());
     EXPECT_EQ(input.getInputText(), "@forsen :forsen");
+}
+
+TEST(SplitInput, SendInMultiChannel)
+{
+    MockApplication app;
+    const std::vector<MultiChannel::Spec> specs{
+        {.platform = MultiChannel::Platform::Twitch, .name = "a"},
+        {.platform = MultiChannel::Platform::Twitch, .name = "b"},
+        {.platform = MultiChannel::Platform::Twitch, .name = "c"},
+    };
+    auto multi = std::make_shared<MultiChannel>(
+        specs, MultiChannelIndicatorMode::PlatformBadgeIfUnselected);
+    auto a = app.twitch.channels["a"];
+    auto b = app.twitch.channels["b"];
+    auto c = app.twitch.channels["c"];
+    ASSERT_NE(a, nullptr);
+    ASSERT_NE(b, nullptr);
+    ASSERT_NE(c, nullptr);
+
+    Split split(nullptr);
+    split.setChannel(IndirectChannel{multi});
+    TestSplitInput input(&split);
+
+    const auto send = [&](const QString &text) {
+        a->sent.clear();
+        b->sent.clear();
+        c->sent.clear();
+        input.setInputText(text);
+        input.handleSendMessage({});
+        EXPECT_TRUE(input.getInputText().isEmpty());
+    };
+
+    // Only the active channel by default
+    send("one");
+    EXPECT_EQ(a->sent, QStringList{"one"});
+    EXPECT_TRUE(b->sent.isEmpty());
+    EXPECT_TRUE(c->sent.isEmpty());
+
+    multi->setSendTarget(1);
+    send("two");
+    EXPECT_TRUE(a->sent.isEmpty());
+    EXPECT_EQ(b->sent, QStringList{"two"});
+    EXPECT_TRUE(c->sent.isEmpty());
+    EXPECT_EQ(multi->countMessages(), 0);
+
+    // All channels
+    multi->setSendTarget(std::nullopt);
+    send("three");
+    EXPECT_EQ(a->sent, QStringList{"three"});
+    EXPECT_EQ(b->sent, QStringList{"three"});
+    EXPECT_EQ(c->sent, QStringList{"three"});
+    EXPECT_EQ(multi->countMessages(), 0);
+
+    // Commands are only run in the active channel
+    send("/not-a-real-command foo");
+    EXPECT_TRUE(a->sent.isEmpty());
+    EXPECT_EQ(b->sent, QStringList{"/not-a-real-command foo"});
+    EXPECT_TRUE(c->sent.isEmpty());
+    ASSERT_EQ(multi->countMessages(), 1);
+    EXPECT_EQ(multi->getLastMessage()->messageText,
+              "Commands are sent to b (Twitch) only.");
+
+    // Skipped channels are reported
+    c->canSend = false;
+    send("four");
+    EXPECT_EQ(a->sent, QStringList{"four"});
+    EXPECT_EQ(b->sent, QStringList{"four"});
+    EXPECT_TRUE(c->sent.isEmpty());
+    ASSERT_EQ(multi->countMessages(), 2);
+    EXPECT_TRUE(multi->getLastMessage()->messageText.startsWith(
+        "Message not sent to c (Twitch)"));
+
+    // ... but only once
+    send("five");
+    EXPECT_EQ(a->sent, QStringList{"five"});
+    EXPECT_EQ(multi->countMessages(), 2);
+
+    // ... unless the channel was usable in the meantime
+    c->canSend = true;
+    send("six");
+    EXPECT_EQ(c->sent, QStringList{"six"});
+    c->canSend = false;
+    send("seven");
+    EXPECT_EQ(multi->countMessages(), 3);
+    c->canSendChanged.invoke();
+    send("eight");
+    EXPECT_EQ(multi->countMessages(), 4);
+
+    // Nothing to send, nothing to report
+    send(" ");
+    EXPECT_TRUE(a->sent.isEmpty());
+    EXPECT_EQ(multi->countMessages(), 4);
+
+    // If the message isn't sent at all, the reasons are always shown
+    a->canSend = false;
+    b->canSend = false;
+    send("nine");
+    EXPECT_EQ(multi->countMessages(), 7);
+    send("ten");
+    EXPECT_EQ(multi->countMessages(), 10);
 }
 
 TEST(SplitInput, ReplyCommandCompletion)

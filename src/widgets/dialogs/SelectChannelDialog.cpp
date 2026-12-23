@@ -9,6 +9,7 @@
 #include "controllers/hotkeys/HotkeyController.hpp"
 #include "providers/kick/KickChatServer.hpp"
 #include "providers/twitch/TwitchIrcServer.hpp"
+#include "providers/youtube/YouTubeChatServer.hpp"
 #include "singletons/Fonts.hpp"
 #include "singletons/Theme.hpp"
 #include "util/MultiChannel.hpp"
@@ -58,9 +59,20 @@ public:
             "Twitch", QVariant::fromValue(MultiChannel::Platform::Twitch));
         this->platform->addItem(
             "Kick", QVariant::fromValue(MultiChannel::Platform::Kick));
+        this->platform->addItem(
+            "YouTube", QVariant::fromValue(MultiChannel::Platform::YouTube));
         layout->addWidget(this->platform);
 
-        this->name->setPlaceholderText("Name");
+        const auto updatePlaceholder = [this] {
+            const bool isYouTube =
+                this->platform->currentData().value<MultiChannel::Platform>() ==
+                MultiChannel::Platform::YouTube;
+            this->name->setPlaceholderText(
+                isYouTube ? "@handle, channel ID, or URL" : "Name");
+        };
+        updatePlaceholder();
+        QObject::connect(this->platform, &QComboBox::currentIndexChanged, this,
+                         updatePlaceholder);
         layout->addWidget(this->name);
 
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok |
@@ -130,6 +142,9 @@ QListWidgetItem *makeMultiChannelItem(const MultiChannel::Spec &spec)
         case MultiChannel::Platform::Kick:
             name += u"[K] ";
             break;
+        case MultiChannel::Platform::YouTube:
+            name += u"[Y] ";
+            break;
     }
     name += spec.name;
     auto *item = new QListWidgetItem(name);
@@ -143,6 +158,23 @@ QListWidgetItem *makeMultiChannelItem(const MultiChannel::ChildChannel &chan)
         .platform = chan.platform,
         .name = chan.channel->getName(),
     });
+}
+
+/// Add an item for `spec` or select the existing one if the channel is already
+/// in the list.
+void addMultiChannelItem(QListWidget *list, const MultiChannel::Spec &spec)
+{
+    for (int i = 0; i < list->count(); i++)
+    {
+        const auto existing =
+            list->item(i)->data(Qt::UserRole).value<MultiChannel::Spec>();
+        if (existing.isSameChannel(spec))
+        {
+            list->setCurrentRow(i);
+            return;
+        }
+    }
+    list->addItem(makeMultiChannelItem(spec));
 }
 
 }  // namespace
@@ -321,6 +353,27 @@ SelectChannelDialog::SelectChannelDialog(QWidget *parent)
 
         ui.notebook->addPage(ui.kickPage, "Kick");
     }
+    // YouTube
+    {
+        ui.youtubePage = new QWidget;
+        auto *layout = new QVBoxLayout(ui.youtubePage);
+
+        auto *youtubeLabel = new QLabel(
+            "Join the live chat of a YouTube channel.<br>Enter the handle "
+            "(<code>@name</code>), the channel ID (<code>UC...</code>), or the "
+            "URL of a channel or stream. If the channel is offline, the chat "
+            "will connect once it goes live.");
+        youtubeLabel->setWordWrap(true);
+        layout->addWidget(youtubeLabel);
+
+        ui.youtubeName = new QLineEdit();
+        ui.youtubeName->setPlaceholderText("@handle, channel ID, or URL");
+        layout->addWidget(ui.youtubeName);
+
+        layout->addStretch(1);
+
+        ui.notebook->addPage(ui.youtubePage, "YouTube");
+    }
     // Multi
     {
         ui.multiPage = new QWidget;
@@ -350,8 +403,8 @@ SelectChannelDialog::SelectChannelDialog(QWidget *parent)
                 auto *diag = new AddToMultiChannel(this);
                 QObject::connect(diag, &AddToMultiChannel::specAdded, this,
                                  [this](const MultiChannel::Spec &spec) {
-                                     this->ui_.multiView->addItem(
-                                         makeMultiChannelItem(spec));
+                                     addMultiChannelItem(this->ui_.multiView,
+                                                         spec);
                                  });
                 diag->show();
             });
@@ -465,6 +518,13 @@ void SelectChannelDialog::setSelectedChannel(
             this->ui_.kickName->setFocus();
         }
         break;
+        case Channel::Type::YouTube: {
+            this->ui_.notebook->select(this->ui_.youtubePage);
+            this->ui_.youtubeName->setText(channel->getName());
+            this->ui_.youtubeName->selectAll();
+            this->ui_.youtubeName->setFocus();
+        }
+        break;
         case Channel::Type::Multi: {
             const auto *mc = dynamic_cast<const MultiChannel *>(channel.get());
             if (mc)
@@ -480,6 +540,7 @@ void SelectChannelDialog::setSelectedChannel(
                     this->ui_.multiIndicatorMode->setCurrentIndex(indicatorIdx);
                 }
                 this->mcChannelIndex = mc->activeChannelIndex();
+                this->mcSendToAll = mc->sendToAll();
             }
             this->ui_.notebook->select(this->ui_.multiPage);
         }
@@ -505,6 +566,12 @@ IndirectChannel SelectChannelDialog::getSelectedChannel() const
             this->ui_.kickName->text().trimmed());
     }
 
+    if (this->ui_.notebook->getSelectedPage() == this->ui_.youtubePage)
+    {
+        return getApp()->getYouTubeChatServer()->getOrCreate(
+            this->ui_.youtubeName->text().trimmed());
+    }
+
     if (this->ui_.notebook->getSelectedPage() == this->ui_.multiPage)
     {
         QVarLengthArray<MultiChannel::Spec, 4> specs;
@@ -526,6 +593,7 @@ IndirectChannel SelectChannelDialog::getSelectedChannel() const
             specs, this->ui_.multiIndicatorMode->currentData()
                        .value<MultiChannelIndicatorMode>());
         ptr->setActiveChannelIndex(this->mcChannelIndex);
+        ptr->setSendToAll(this->mcSendToAll);
         return {std::move(ptr)};
     }
 

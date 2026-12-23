@@ -214,13 +214,15 @@ inline const std::map<HotkeyCategory, ActionDefinitionMap> actionNames{
          {"changeMultichannelContext",
           ActionDefinition{
               .displayName = "Change multi channel context",
-              .argumentDescription = "[{index} or next or prev. default: next]",
+              .argumentDescription =
+                  "[{index} or all or next or prev. default: next]",
               .minCountArguments = 1,
               .maxCountArguments = 1,
               .possibleArguments =
                   {
                       {"Next", {"next"}},
                       {"Previous", {"prev"}},
+                      {"All channels", {"all"}},
                       {"1st channel", {"0"}},
                       {"2nd channel", {"1"}},
                       {"3rd channel", {"2"}},
@@ -233,7 +235,10 @@ inline const std::map<HotkeyCategory, ActionDefinitionMap> actionNames{
                       {"10th channel", {"9"}},
                   },
               .argumentsPrompt = "Action:",
-              .argumentsPromptHover = "Direction or index to change context to",
+              .argumentsPromptHover =
+                  "Direction or index to change context to. This is where "
+                  "messages are sent. \"Next\" and \"Previous\" go through "
+                  "every channel and \"All channels\".",
           }},
      }},
     {HotkeyCategory::SplitInput,

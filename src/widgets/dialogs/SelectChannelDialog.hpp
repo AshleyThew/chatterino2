@@ -93,12 +93,15 @@ private:
 
         QLineEdit *kickName;
 
+        QLineEdit *youtubeName;
+
         QListWidget *multiView;
         QComboBox *multiIndicatorMode;
 
         SizedNotebook *notebook;
         QWidget *twitchPage;
         QWidget *kickPage;
+        QWidget *youtubePage;
         QWidget *multiPage;
     } ui_{};
 
@@ -108,6 +111,7 @@ private:
     bool hasSelectedChannel_ = false;
 
     size_t mcChannelIndex = 0;
+    bool mcSendToAll = false;
 
     void ok();
     friend class EventFilter;

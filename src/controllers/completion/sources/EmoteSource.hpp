@@ -39,7 +39,9 @@ public:
     using EmoteStrategy = Strategy<EmoteItem>;
 
     /// @brief Initializes a source for EmoteItems from the given channel
-    /// @param channel Channel to initialize emotes from
+    /// @param channel Channel to initialize emotes from. If this is a
+    /// MultiChannel, the emotes of all channels a message would be sent to are
+    /// used (without duplicates).
     /// @param strategy Strategy to apply
     /// @param callback ActionCallback to invoke upon InputCompletionItem selection.
     /// See InputCompletionItem::action(). Can be nullptr.

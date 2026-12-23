@@ -2,17 +2,22 @@
 
 #include "Application.hpp"
 #include "common/WindowDescriptors.hpp"
+#include "controllers/commands/CommandController.hpp"
 #include "messages/Message.hpp"
 #include "providers/kick/KickChatServer.hpp"
 #include "providers/twitch/TwitchIrcServer.hpp"
+#include "providers/youtube/YouTubeChatServer.hpp"
+#include "providers/youtube/YouTubeParser.hpp"
 #include "util/QCompareTransparent.hpp"
 #include "util/QMagicEnum.hpp"
 
+#include <QStringBuilder>
 #include <QUuid>
 #include <QVarLengthArray>
 
 #include <algorithm>
 #include <set>
+#include <utility>
 
 namespace {
 
@@ -64,7 +69,10 @@ QString makeChannelName(std::span<const MultiChannel::ChildChannel> specs,
     std::set<QString, QCompareCaseInsensitive> known;
     for (const auto &spec : specs)
     {
-        known.emplace(spec.channel->getName());
+        // The names of YouTube channels might be IDs
+        known.emplace(spec.platform == MultiChannel::Platform::YouTube
+                          ? spec.displayName()
+                          : spec.channel->getName());
     }
     return makeChannelName(known, space);
 }
@@ -77,6 +85,8 @@ ChannelPtr resolveChannel(const MultiChannel::Spec &spec)
             return getApp()->getTwitch()->getOrAddChannel(spec.name);
         case MultiChannel::Platform::Kick:
             return getApp()->getKickChatServer()->getOrCreate(spec.name);
+        case MultiChannel::Platform::YouTube:
+            return getApp()->getYouTubeChatServer()->getOrCreate(spec.name);
     }
     return Channel::getEmpty();
 }
@@ -107,6 +117,25 @@ std::optional<MultiChannel::Spec> MultiChannel::Spec::fromDescriptor(
     };
 }
 
+bool MultiChannel::Spec::isSameChannel(const Spec &other) const
+{
+    if (this->platform != other.platform)
+    {
+        return false;
+    }
+    if (this->platform == Platform::YouTube)
+    {
+        const auto lhs = youtube::parseChannelInput(this->name);
+        const auto rhs = youtube::parseChannelInput(other.name);
+        if (lhs || rhs)
+        {
+            return lhs == rhs;
+        }
+    }
+    return this->name.trimmed().compare(other.name.trimmed(),
+                                        Qt::CaseInsensitive) == 0;
+}
+
 QDataStream &operator<<(QDataStream &stream, const MultiChannel::Spec &spec)
 {
     stream << spec.platform;
@@ -134,6 +163,18 @@ ChildChannelDescriptor MultiChannel::ChildChannel::descriptor() const
     return this->spec().descriptor();
 }
 
+QString MultiChannel::ChildChannel::displayName() const
+{
+    const auto &name = this->channel->getDisplayName();
+    return name.isEmpty() ? this->channel->getName() : name;
+}
+
+QString MultiChannel::ChildChannel::label() const
+{
+    return this->displayName() % u" (" %
+           qmagicenum::enumNameString(this->platform) % u')';
+}
+
 MultiChannel::MultiChannel(std::span<const Spec> channels,
                            MultiChannelIndicatorMode indicatorMode)
     : Channel(makeChannelName(channels, false), Type::Multi)
@@ -142,6 +183,13 @@ MultiChannel::MultiChannel(std::span<const Spec> channels,
     for (const auto &spec : channels)
     {
         auto channel = resolveChannel(spec);
+        if (std::ranges::any_of(this->channels_, [&](const auto &child) {
+                return child.channel == channel;
+            }))
+        {
+            continue;
+        }
+
         std::vector<pajlada::Signals::ScopedConnection> connections;
         connections.emplace_back(channel->messageAppended.connect(
             [this](const auto &ptr, auto flags) {
@@ -221,12 +269,101 @@ size_t MultiChannel::activeChannelIndex() const
 
 void MultiChannel::setActiveChannelIndex(size_t index)
 {
+    index = this->channels_.empty()
+                ? 0
+                : std::min<size_t>(index, this->channels_.size() - 1);
     if (this->activeChannel_ == index)
     {
         return;
     }
-    this->activeChannel_ = std::clamp<size_t>(index, 0, this->channels_.size());
+    this->activeChannel_ = index;
     this->activeChannelChanged.invoke();
+}
+
+bool MultiChannel::sendToAll() const
+{
+    return this->sendToAll_;
+}
+
+void MultiChannel::setSendToAll(bool sendToAll)
+{
+    if (this->sendToAll_ == sendToAll)
+    {
+        return;
+    }
+    this->sendToAll_ = sendToAll;
+    this->activeChannelChanged.invoke();
+}
+
+std::optional<size_t> MultiChannel::sendTarget() const
+{
+    if (this->sendToAll_)
+    {
+        return std::nullopt;
+    }
+    return this->activeChannel_;
+}
+
+void MultiChannel::setSendTarget(std::optional<size_t> target)
+{
+    if (!target)
+    {
+        this->setSendToAll(true);
+        return;
+    }
+
+    // Make sure we only signal once with both values updated
+    const bool wasSendToAll = std::exchange(this->sendToAll_, false);
+    const auto prevIndex = this->activeChannel_;
+    this->setActiveChannelIndex(*target);
+    if (wasSendToAll && prevIndex == this->activeChannel_)
+    {
+        this->activeChannelChanged.invoke();
+    }
+}
+
+std::vector<const MultiChannel::ChildChannel *> MultiChannel::sendTargets()
+    const
+{
+    std::vector<const ChildChannel *> targets;
+    if (!this->sendToAll_)
+    {
+        if (const auto *active = this->activeChannel())
+        {
+            targets.emplace_back(active);
+        }
+        return targets;
+    }
+
+    for (const auto &child : this->channels_)
+    {
+        const bool isKnown =
+            std::ranges::any_of(targets, [&](const auto *target) {
+                return target->channel == child.channel;
+            });
+        if (!isKnown && child.channel->canSendMessage())
+        {
+            targets.emplace_back(&child);
+        }
+    }
+    return targets;
+}
+
+std::vector<ChannelPtr> MultiChannel::completionChannels() const
+{
+    std::vector<ChannelPtr> channels;
+    for (const auto *target : this->sendTargets())
+    {
+        channels.emplace_back(target->channel);
+    }
+    if (channels.empty())
+    {
+        if (const auto *active = this->activeChannel())
+        {
+            channels.emplace_back(active->channel);
+        }
+    }
+    return channels;
 }
 
 bool MultiChannel::isEmpty() const
@@ -236,6 +373,13 @@ bool MultiChannel::isEmpty() const
 
 bool MultiChannel::canSendMessage() const
 {
+    if (this->sendToAll_)
+    {
+        return std::ranges::any_of(this->channels_, [](const auto &c) {
+            return c.channel->canSendMessage();
+        });
+    }
+
     const auto *active = this->activeChannel();
     if (active)
     {
@@ -246,6 +390,13 @@ bool MultiChannel::canSendMessage() const
 
 bool MultiChannel::isWritable() const
 {
+    if (this->sendToAll_)
+    {
+        return std::ranges::any_of(this->channels_, [](const auto &c) {
+            return c.channel->isWritable();
+        });
+    }
+
     const auto *active = this->activeChannel();
     if (active)
     {
@@ -257,9 +408,16 @@ bool MultiChannel::isWritable() const
 void MultiChannel::sendMessage(const QString &message)
 {
     const auto *active = this->activeChannel();
-    if (active)
+    if (this->sendToAll_ && active &&
+        getApp()->getCommands()->isCommand(message))
     {
         active->channel->sendMessage(message);
+        return;
+    }
+
+    for (const auto *target : this->sendTargets())
+    {
+        target->channel->sendMessage(message);
     }
 }
 
@@ -375,6 +533,38 @@ void MultiChannel::setComputedName(const QString &name)
     this->displayNameChanged.invoke();
 }
 
+std::optional<size_t> nextSendTarget(std::optional<size_t> current,
+                                     size_t nChannels) noexcept
+{
+    if (!current || nChannels < 2)
+    {
+        return size_t{0};
+    }
+    if (*current + 1 >= nChannels)
+    {
+        return std::nullopt;
+    }
+    return *current + 1;
+}
+
+std::optional<size_t> previousSendTarget(std::optional<size_t> current,
+                                         size_t nChannels) noexcept
+{
+    if (nChannels < 2)
+    {
+        return size_t{0};
+    }
+    if (!current)
+    {
+        return nChannels - 1;
+    }
+    if (*current == 0)
+    {
+        return std::nullopt;
+    }
+    return *current - 1;
+}
+
 bool platformMatches(MessagePlatform lhs, MultiChannel::Platform rhs) noexcept
 {
     switch (lhs)
@@ -383,6 +573,8 @@ bool platformMatches(MessagePlatform lhs, MultiChannel::Platform rhs) noexcept
             return rhs == MultiChannel::Platform::Twitch;
         case MessagePlatform::Kick:
             return rhs == MultiChannel::Platform::Kick;
+        case MessagePlatform::YouTube:
+            return rhs == MultiChannel::Platform::YouTube;
     }
     return false;
 }

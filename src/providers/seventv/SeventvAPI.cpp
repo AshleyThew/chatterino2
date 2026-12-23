@@ -14,6 +14,8 @@ using namespace chatterino::literals;
 
 const QString API_URL_USER = u"https://7tv.io/v3/users/twitch/%1"_s;
 const QString API_URL_KICK_USER = u"https://7tv.io/v3/users/kick/%1"_s;
+// The platform is called "google" here (it's "YOUTUBE" in the response).
+const QString API_URL_YOUTUBE_USER = u"https://7tv.io/v3/users/google/%1"_s;
 const QString API_URL_EMOTE_SET = u"https://7tv.io/v3/emote-sets/%1"_s;
 const QString API_URL_PRESENCES = u"https://7tv.io/v3/users/%1/presences"_s;
 
@@ -46,6 +48,24 @@ void SeventvAPI::getUserByKickID(
     ErrorCallback &&onError)
 {
     NetworkRequest(API_URL_KICK_USER.arg(userID), NetworkRequestType::Get)
+        .timeout(20000)
+        .onSuccess(
+            [callback = std::move(onSuccess)](const NetworkResult &result) {
+                auto json = result.parseJson();
+                callback(json, result.getData());
+            })
+        .onError([callback = std::move(onError)](const NetworkResult &result) {
+            callback(result);
+        })
+        .execute();
+}
+
+void SeventvAPI::getUserByYouTubeID(
+    const QString &channelID,
+    SuccessCallback<const QJsonObject &, const QByteArray &> &&onSuccess,
+    ErrorCallback &&onError)
+{
+    NetworkRequest(API_URL_YOUTUBE_USER.arg(channelID), NetworkRequestType::Get)
         .timeout(20000)
         .onSuccess(
             [callback = std::move(onSuccess)](const NetworkResult &result) {

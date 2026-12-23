@@ -17,6 +17,8 @@
 #include "providers/twitch/TwitchAccount.hpp"
 #include "providers/twitch/TwitchChannel.hpp"
 #include "providers/twitch/TwitchIrcServer.hpp"
+#include "providers/youtube/YouTubeAccount.hpp"
+#include "providers/youtube/YouTubeChannel.hpp"
 #include "singletons/Fonts.hpp"
 #include "singletons/Settings.hpp"
 #include "singletons/Theme.hpp"
@@ -143,6 +145,10 @@ Split::Split(QWidget *parent)
     });
     this->signalHolder_.managedConnect(
         getApp()->getAccounts()->kick.currentUserChanged, [this] {
+            this->updateInputPlaceholder();
+        });
+    this->signalHolder_.managedConnect(
+        getApp()->getAccounts()->youtube.currentUserChanged, [this] {
             this->updateInputPlaceholder();
         });
     this->updateInputPlaceholder();
@@ -524,9 +530,20 @@ void Split::addShortcuts()
                      {"input.text", inputText},
                  });
 
-             message = getApp()->getCommands()->execCommand(
-                 message, this->getChannel(), false);
-             this->getChannel()->sendMessage(message);
+             auto channel = this->getChannel();
+             if (const auto *mc =
+                     dynamic_cast<const MultiChannel *>(channel.get());
+                 mc && mc->sendToAll() &&
+                 getApp()->getCommands()->isCommand(message))
+             {
+                 // Same as in the input: commands are only sent to the active
+                 // channel
+                 channel = this->getSelectedChannel();
+             }
+
+             message = getApp()->getCommands()->execCommand(message, channel,
+                                                            false);
+             channel->sendMessage(message);
              return "";
          }},
         {"setChannelNotification",
@@ -678,34 +695,33 @@ void Split::addShortcuts()
                  return {};
              }
 
-             size_t nextIndex = mc->activeChannelIndex();
+             const size_t nChannels = mc->channels().size();
+             // nullopt = send to all channels
+             std::optional<size_t> target;
              QStringView arg = arguments[0];
              if (arg == u"next")
              {
-                 nextIndex =
-                     (mc->activeChannelIndex() + 1) % mc->channels().size();
+                 target = nextSendTarget(mc->sendTarget(), nChannels);
              }
              else if (arg == u"prev")
              {
-                 if (mc->activeChannelIndex() == 0)
-                 {
-                     nextIndex = mc->channels().size() - 1;
-                 }
-                 else
-                 {
-                     nextIndex -= 1;
-                 }
+                 target = previousSendTarget(mc->sendTarget(), nChannels);
              }
-             else
+             else if (arg != u"all")
              {
                  bool ok = false;
-                 nextIndex = arg.toULongLong(&ok);
+                 const auto index = arg.toULongLong(&ok);
                  if (!ok)
                  {
                      return "Failed to parse argument as integer";
                  }
+                 if (index >= nChannels)
+                 {
+                     return {};
+                 }
+                 target = static_cast<size_t>(index);
              }
-             mc->setActiveChannelIndex(nextIndex);
+             mc->setSendTarget(target);
              getApp()->getWindows()->forceLayoutChannelViews();
              return {};
          }},
@@ -748,15 +764,27 @@ void Split::updateInputPlaceholder()
     auto channel = this->getChannel();
     if (auto *multiChannel = dynamic_cast<MultiChannel *>(channel.get()))
     {
+        // The account might've changed, so channels might've become (un)usable
+        this->input_->updateSendTarget();
+
         const auto *active = multiChannel->activeChannel();
         if (!active)
         {
             this->input_->ui_.textEdit->setPlaceholderText({});
         }
+        else if (multiChannel->sendToAll())
+        {
+            this->input_->ui_.textEdit->setPlaceholderText(
+                u"Send message in all chats..."_s);
+        }
         else
         {
             this->input_->ui_.textEdit->setPlaceholderText(
-                u"Send message in " % active->channel->getName() % u"...");
+                u"Send message in " %
+                (active->channel->isYouTubeChannel()
+                     ? active->displayName()
+                     : active->channel->getName()) %
+                u"...");
         }
         return;
     }
@@ -773,6 +801,15 @@ void Split::updateInputPlaceholder()
             return QString(u"Send message as " % user->username() % u"...");
         }();
         this->input_->ui_.textEdit->setPlaceholderText(placeholderText);
+        return;
+    }
+    if (this->getChannel()->isYouTubeChannel())
+    {
+        const auto user = getApp()->getAccounts()->youtube.current();
+        this->input_->ui_.textEdit->setPlaceholderText(
+            user->isAnonymous()
+                ? u"Log in to send messages..."_s
+                : QString(u"Send message as " % user->username() % u"..."));
         return;
     }
 
@@ -928,6 +965,8 @@ void Split::setChannel(IndirectChannel newChannel)
     this->channelSignalHolder_.managedConnect(
         this->channel_.get()->displayNameChanged, [this] {
             this->actionRequested.invoke(Action::RefreshTab);
+            // The input shows the name of the channel in multi channels
+            this->updateInputPlaceholder();
         });
 
     QObject::connect(
@@ -1261,6 +1300,10 @@ void Split::openInBrowser()
     {
         QDesktopServices::openUrl("https://kick.com/" + kc->slug());
     }
+    else if (auto *yt = dynamic_cast<YouTubeChannel *>(channel.get()))
+    {
+        QDesktopServices::openUrl(yt->streamUrl());
+    }
 }
 
 void Split::openWhispersInBrowser()
@@ -1300,6 +1343,11 @@ void Split::openInStreamlink()
         openStreamlinkForChannelOrUrl(kc->slug(), u"kick.com/");
         return;
     }
+    if (auto *yt = dynamic_cast<YouTubeChannel *>(chan.get()))
+    {
+        openStreamlinkForChannelOrUrl(yt->streamUrl());
+        return;
+    }
     this->openChannelInStreamlink(chan->getName());
 }
 
@@ -1313,6 +1361,10 @@ void Split::openWithCustomScheme()
     else if (auto *kc = dynamic_cast<KickChannel *>(channel))
     {
         openInCustomPlayer(kc->slug(), u"https://kick.com/");
+    }
+    else if (auto *yt = dynamic_cast<YouTubeChannel *>(channel))
+    {
+        openInCustomPlayer(yt->streamUrl(), u"");
     }
 }
 

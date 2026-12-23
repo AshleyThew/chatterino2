@@ -12,6 +12,7 @@ namespace chatterino {
 
 class AccountSwitchWidget;
 class KickAccountSwitchWidget;
+class YouTubeAccountSwitchWidget;
 
 class AccountSwitchPopup : public BaseWindow
 {
@@ -31,6 +32,7 @@ private:
     struct {
         AccountSwitchWidget *accountSwitchWidget = nullptr;
         KickAccountSwitchWidget *kickAccountSwitcher = nullptr;
+        YouTubeAccountSwitchWidget *youtubeAccountSwitcher = nullptr;
     } ui_;
 };
 
