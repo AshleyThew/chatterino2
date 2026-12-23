@@ -35,6 +35,10 @@ int main(int argc, char **argv)
 
 #ifdef SUPPORT_QT_NETWORK_TESTS
     QApplication app(argc, argv);
+    // Tests close their windows. By default, closing the last one quits the
+    // application, after which nested event loops (e.g. QDialog::exec) in all
+    // later tests return immediately.
+    QApplication::setQuitOnLastWindowClosed(false);
     // make sure to always debug-log
     QLoggingCategory::setFilterRules("chatterino.*=true");
     // make sure we use the same language when formatting

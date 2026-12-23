@@ -9,8 +9,8 @@
 #include "widgets/dialogs/LoginDialog.hpp"
 #include "widgets/dialogs/YouTubeAuthSession.hpp"
 
-#include <QApplication>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDesktopServices>
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -170,9 +170,6 @@ class OAuthLoginDialog : public ::testing::Test
 protected:
     void SetUp() override
     {
-        // Closing the dialog must not stop the event loop of the tests.
-        QApplication::setQuitOnLastWindowClosed(false);
-
         this->app = std::make_unique<MockApplication>();
         this->dialog = std::make_unique<LoginDialog>(nullptr);
         for (auto *widget : this->dialog->findChildren<QWidget *>())
@@ -195,7 +192,6 @@ protected:
     {
         this->dialog.reset();
         this->app.reset();
-        QApplication::setQuitOnLastWindowClosed(true);
     }
 
     static QLineEdit *findInput(QWidget *page, const QString &placeholder)

@@ -207,7 +207,11 @@ WindowManager::WindowManager(const Args &appArgs_, const Paths &paths,
     this->updateWordTypeMask();
 }
 
-WindowManager::~WindowManager() = default;
+WindowManager::~WindowManager()
+{
+    // The timer has no parent. A queued save must not run once we're gone.
+    delete this->saveTimer;
+}
 
 MessageElementFlags WindowManager::getWordFlags()
 {
