@@ -1115,6 +1115,10 @@ TEST(SplitInput, ReplyBodyUsernameCompletion)
         QApplication::sendEvent(edit, &tab);
         EXPECT_EQ(input.getInputText(), "@forsen test @pajlada ");
     }
+
+    // Settings outlive the mock application, so later tests would otherwise
+    // run without the default.
+    app.settings.mentionUsersWithComma = true;
 }
 
 TEST(SplitInput, ReplyPrefixFormatting)
